@@ -76,7 +76,7 @@ function setup(options: Options = {}) {
   const apply = (...messages: HostToWebview[]): void => {
     for (const message of messages) store.apply(message);
   };
-  apply({ type: 'connection.state', connection: { state: 'connected', serverVersion: '2.2.7' } });
+  apply({ type: 'connection.state', connection: { state: 'connected', serverVersion: '2.6.7' } });
   if (options.withCatalog !== false) apply({ type: 'catalog', catalog });
   apply({
     type: 'snapshot',

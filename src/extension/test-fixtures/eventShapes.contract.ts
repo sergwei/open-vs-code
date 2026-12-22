@@ -153,6 +153,12 @@ describe.skipIf(!usable)('event shapes: one real turn against one synthetic turn
       const realClient = clientFor(realServer, realFolder);
 
       // --- Which model --------------------------------------------------------------------------
+      // Since opencode 2.4.0 the first requests answer an empty catalog (and no default) while the
+      // folder is still loading, which would read as a SKIP: wait up to 15 s (our own cap) for it.
+      const loadedBy = Date.now() + 15_000;
+      while ((await realClient.model.list()).data.length === 0 && Date.now() < loadedBy) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
       const wanted = process.env['OPEN_VS_CODE_SHAPE_MODEL'];
       let model: ModelRef | undefined;
       if (wanted !== undefined && wanted !== '') {

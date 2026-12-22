@@ -42,7 +42,7 @@ import { noSetup } from './test-fixtures/noSetup';
 const SERVER = {
   url: 'http://127.0.0.1:43211',
   password: 'pw-secret-1',
-  version: '2.2.7',
+  version: '2.6.7',
   folder: 'C:\\work',
   binaryPath: 'opencode.exe',
   pid: 1,
@@ -186,6 +186,7 @@ function setup(options: Options = {}) {
       list: () => Promise.resolve({ location: LOCATION, data: [] }),
       default: () => Promise.resolve({ location: LOCATION, data: null }),
     },
+    plugin: { list: () => Promise.resolve({ location: LOCATION, data: [{ id: 'fake' }] }) },
     provider: { list: () => Promise.resolve({ location: LOCATION, data: [] }) },
     agent: { list: () => Promise.resolve({ location: LOCATION, data: [] }) },
     form: { list: () => Promise.resolve({ location: LOCATION, data: [] }) },

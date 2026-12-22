@@ -38,6 +38,7 @@ import type {
   ModelInfo,
   PermissionRequest,
   PermissionSavedInfo,
+  PluginInfo,
   ProviderInfo,
   SessionDiffInput,
   SessionInboxCompaction,
@@ -96,6 +97,14 @@ const sessionInfo = (id: string): SessionInfo =>
   wire<SessionInfo>(
     `{"id":"${id}","projectID":"p","cost":0,"tokens":{"input":0,"output":0,"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1,"updated":2},"location":{"directory":"C:\\\\work"}}`,
   );
+
+/** What `plugin.list` answers once opencode has loaded; the host only looks at the length. */
+const LOADED_PLUGIN: PluginInfo = {
+  id: 'fake',
+  source: { type: 'builtin' },
+  features: {},
+  state: { status: 'active' },
+};
 
 type FakeOptions = Partial<{
   sessions: string[];
@@ -513,6 +522,8 @@ function fakeApi(options: FakeOptions = {}) {
         )();
       },
     },
+    // Loaded from the start: only the describe "a catalog that is still loading" makes it empty.
+    plugin: { list: () => Promise.resolve({ location: LOCATION, data: [LOADED_PLUGIN] }) },
     model: {
       list: () => {
         calls.push('model.list');
@@ -4715,6 +4726,171 @@ describe('catalog and selection (issues #23/#24)', () => {
     };
     return { api, release: () => release() };
   };
+
+  /**
+   * Protects: since opencode 2.4 a server that just started answers lists that are empty and then
+   * hold only some providers, until its plugins are loaded. Publishing one announced that the
+   * configured model was not offered, refused a prompt that named it, and let a new session start
+   * with another model. SYNTHETIC: `plugin.list` is empty for the first `empty` reads and, until it
+   * is not, the models are only another provider's (what a real 2.6.7 did with a configured
+   * provider); fake timers stand in for the wait.
+   */
+  describe('a catalog that is still loading', () => {
+    const loadingApi = (empty: number) => {
+      const fake = fakeApi();
+      let reads = 0;
+      const partial = DEFAULT_MODELS.slice(0, 1);
+      const api: ChatApi = {
+        ...fake.api,
+        plugin: {
+          list: () => {
+            reads += 1;
+            return Promise.resolve({
+              location: LOCATION,
+              data: reads <= empty ? [] : [LOADED_PLUGIN],
+            });
+          },
+        },
+        model: {
+          ...fake.api.model,
+          list: () =>
+            reads <= empty
+              ? Promise.resolve({ location: LOCATION, data: partial })
+              : fake.api.model.list(),
+        },
+      };
+      return { ...fake, api, reads: () => reads };
+    };
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('publishes only the complete one, with no notice, and holds a prompt that names a model', async () => {
+      const { api, calls, switches, reads } = loadingApi(3);
+      const { controller, posted, prefs } = setup(api);
+      prefs.setting = 'opencode/glm-5.3-flash-free';
+      controller.onServerState(RUNNING);
+      const sent = controller.handle(send({ sessionID: 'ses_old', model: GLM }));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(catalogs(posted)).toEqual([]);
+      expect(calls).not.toContain('session.prompt');
+      await vi.advanceTimersByTimeAsync(250);
+      await sent;
+      // Twice: the load, and the same catalog again once the model used is remembered.
+      expect(catalogs(posted).map((c) => c.models.length)).toEqual([2, 2]);
+      expect(reads()).toBe(4);
+      expect(posted.filter((m) => m.type === 'notice')).toEqual([]);
+      expect(switches).toEqual(['model:opencode/glm-5.3-flash-free']);
+      expect(lastResult(posted)).not.toHaveProperty('error');
+    });
+
+    // The webview has no catalog yet, so its prompt carries neither model nor agent.
+    it('starts a new session with the preferred model, though the prompt names none', async () => {
+      const { api, creates } = loadingApi(3);
+      const { controller, posted, prefs } = setup(api);
+      prefs.setting = 'opencode/glm-5.3-flash-free';
+      controller.onServerState(RUNNING);
+      const sent = controller.handle(send());
+      await vi.advanceTimersByTimeAsync(500);
+      expect(creates).toEqual([]);
+      await vi.advanceTimersByTimeAsync(250);
+      await sent;
+      expect(creates).toEqual([{ model: GLM }]);
+      expect(lastResult(posted)).not.toHaveProperty('error');
+    });
+
+    it('answers ServerUnavailable and creates nothing if the server stops while it holds the prompt', async () => {
+      const { api, creates, calls } = loadingApi(Infinity);
+      const { controller, posted } = setup(api);
+      controller.onServerState(RUNNING);
+      const sent = controller.handle(send());
+      await vi.advanceTimersByTimeAsync(300);
+      controller.onServerState({ kind: 'stopped' });
+      await vi.advanceTimersByTimeAsync(250);
+      await sent;
+      expect(lastResult(posted)).toMatchObject({ error: { code: 'ServerUnavailable' } });
+      expect(creates).toEqual([]);
+      expect(calls).not.toContain('session.prompt');
+    });
+
+    it('still starts a new session when the catalog cannot be read', async () => {
+      const { api, creates } = fakeApi({ catalogError: { _tag: 'ServerError', message: 'boom' } });
+      const { controller, posted } = setup(api);
+      controller.onServerState(RUNNING);
+      await controller.handle(send());
+      expect(creates).toEqual([{}]);
+      expect(lastResult(posted)).not.toHaveProperty('error');
+    });
+
+    it('goes on after 15 s, and does not wait again for that server', async () => {
+      const { api, reads } = loadingApi(Infinity);
+      const { controller, posted } = setup(api);
+      controller.onServerState(RUNNING);
+      const load = controller.loadCatalog();
+      await vi.advanceTimersByTimeAsync(14_900);
+      expect(catalogs(posted)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(100);
+      await load;
+      expect(catalogs(posted)).toHaveLength(1);
+      const after = reads();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(reads()).toBe(after);
+      await controller.loadCatalog(); // resolves with no timer advanced
+      expect(catalogs(posted)).toHaveLength(2);
+      controller.onServerState({ kind: 'stopped' });
+      controller.onServerState(RUNNING);
+      const restarted = controller.loadCatalog();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(catalogs(posted)).toHaveLength(2); // a new server gets its own wait
+      await vi.advanceTimersByTimeAsync(15_000);
+      await restarted;
+      expect(catalogs(posted)).toHaveLength(3);
+    });
+
+    it('reads the catalog at once when the plugin list fails', async () => {
+      const fake = fakeApi();
+      const api: ChatApi = {
+        ...fake.api,
+        plugin: { list: () => Promise.reject(new Error('no such route')) },
+      };
+      const { controller, posted } = setup(api);
+      controller.onServerState(RUNNING);
+      await controller.loadCatalog();
+      expect(catalogs(posted).map((c) => c.models.length)).toEqual([2]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it.each([
+      {
+        how: 'a stop',
+        end: (c: ReturnType<typeof setup>['controller']) => {
+          c.onServerState({ kind: 'stopped' });
+        },
+      },
+      {
+        how: 'a dispose',
+        end: (c: ReturnType<typeof setup>['controller']) => {
+          c.dispose();
+        },
+      },
+    ])('$how meanwhile ends the wait with nothing published', async ({ end }) => {
+      const { api, reads } = loadingApi(Infinity);
+      const { controller, posted } = setup(api);
+      controller.onServerState(RUNNING);
+      const load = controller.loadCatalog();
+      await vi.advanceTimersByTimeAsync(300);
+      const before = reads();
+      end(controller);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await load;
+      expect(reads()).toBe(before);
+      expect(catalogs(posted)).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
 
   it('publishes the catalog on server.connected', async () => {
     const { api, calls } = fakeApi();
