@@ -30,6 +30,9 @@ import {
   ADD_TO_CHAT_COMMAND_ID,
   AUTO_START_KEY,
   AUTO_START_SETTING,
+  CHAT_CODE_FONT_SIZE_SETTING,
+  CHAT_FONT_SIZE_SETTING,
+  CHAT_SECTION,
   CHAT_FOCUSED_CONTEXT_KEY,
   CHAT_LOCATION_KEY,
   CHAT_LOCATION_SETTING,
@@ -92,6 +95,13 @@ import type { PendingSummary } from './pendingRequests';
 import { showSessionsSearch } from './sessionsSearch';
 import { RevealOrder } from './revealOrder';
 import { emptyTitle } from './sessionDisplay';
+import type { UiPreferences } from '../shared/uiPreferences';
+import {
+  describeUiPreferences,
+  resolveUiPreferences,
+  sameUiPreferences,
+  type UiPreferencesSource,
+} from './uiPreferences';
 import { registerSidebarHome } from './sidebarHome';
 import { registerSessionsView, type SessionsState } from './sessionsView';
 import { registerSessionsOrganize, sessionIDOf, type OrganizeAnswers } from './sessionsOrganize';
@@ -524,6 +534,10 @@ function warnSessionFailure(action: 'rename' | 'delete' | 'loadMore', error: unk
  * on from the Settings tab: settings.state follows and only that Worker stops". NOT observed: macOS,
  * Linux.
  *
+ * Issue #236: VS Code's `chat.fontSize` and `chat.editor.fontSize` are read with `inspect` (only
+ * what the user set counts) and handed to the side-bar view, the tabs and the Quick start view; a
+ * change of either logs `ui preferences: …` and reaches the three without reloading.
+ *
  * E10-mods (phase 2): the optional `mods` sink (from `registerMods`) is handed to the controller as
  * its `mods` dependency, which forwards every stream event to it. When absent the controller
  * forwards nothing, exactly as before. Phase 3: the sink's `chat` half is also given the compose
@@ -564,6 +578,14 @@ export function registerChat(
   // VERIFIED (Windows 11, VS Code 1.144.0, 30/10/2026): the integration case "starts in editor on
   // the first activation" reads this line in a profile without the setting.
   log.info(`chat location at start: ${mode}`);
+  // Issue #236: VS Code's chat font sizes, as the webviews draw them; kept here so each surface
+  // reads the same value and a configuration event that changes nothing is not forwarded.
+  const readPreferences = (): UiPreferences => {
+    const chat = vscode.workspace.getConfiguration(CHAT_SECTION);
+    return resolveUiPreferences((key) => chat.inspect<unknown>(key));
+  };
+  let uiPreferences = readPreferences();
+  const preferencesSource: UiPreferencesSource = { current: () => uiPreferences };
   const tabs = new ChatTabs();
   // Which chat surface was revealed last, so a post-ready focus can tell it was overtaken (W3).
   const revealOrder = new RevealOrder();
@@ -1176,6 +1198,7 @@ export function registerChat(
     locale: vscode.env.language,
     extensionUri: context.extensionUri,
     channel,
+    uiPreferences: preferencesSource,
     quick: {
       connection: () => statusConnection,
       catalog: () => statusCatalog,
@@ -1229,67 +1252,79 @@ export function registerChat(
       onConfig: (listener) => serverConfig.onDidChange(listener),
     },
   });
-  const panels = new ChatPanels(context.extensionUri, channel, log, tabs, {
-    attachPane: (surface) => controller.attachPane(surface),
-    detachPane: (paneId) => {
-      revealOrder.forget(paneId);
-      controller.detachPane(paneId);
+  const panels = new ChatPanels(
+    context.extensionUri,
+    channel,
+    log,
+    tabs,
+    {
+      attachPane: (surface) => controller.attachPane(surface),
+      detachPane: (paneId) => {
+        revealOrder.forget(paneId);
+        controller.detachPane(paneId);
+      },
+      onReady: (paneId) => {
+        gate?.changed();
+        void controller.onPaneReady(paneId).catch((error: unknown) => {
+          log.error(`answering webview ready failed: ${logErrorOf(error)}`);
+        });
+      },
+      onMessage: (paneId, message) => {
+        void controller.handle(paneId, message).catch((error: unknown) => {
+          log.error(`handling ${message.type} failed: ${logErrorOf(error)}`);
+        });
+      },
+      onResync: (paneId) => {
+        gate?.changed();
+        void controller.onPaneReady(paneId).catch((error: unknown) => {
+          log.error(`resync of a returning chat tab failed: ${logErrorOf(error)}`);
+        });
+      },
+      onSurfaceChange,
+      onTabSessionChanged: () => {
+        syncSessionsTree();
+        // A tab that now opens the session of a pending request sees it (and one that left it stops).
+        attention.refresh();
+      },
+      restoreSession: (paneId, sessionID) => {
+        controller.restorePane(paneId, sessionID);
+      },
+      paneShowing,
+      revealSurface: (paneId) => {
+        revealSurface(paneId, false);
+      },
     },
-    onReady: (paneId) => {
-      gate?.changed();
-      void controller.onPaneReady(paneId).catch((error: unknown) => {
-        log.error(`answering webview ready failed: ${logErrorOf(error)}`);
-      });
-    },
-    onMessage: (paneId, message) => {
-      void controller.handle(paneId, message).catch((error: unknown) => {
-        log.error(`handling ${message.type} failed: ${logErrorOf(error)}`);
-      });
-    },
-    onResync: (paneId) => {
-      gate?.changed();
-      void controller.onPaneReady(paneId).catch((error: unknown) => {
-        log.error(`resync of a returning chat tab failed: ${logErrorOf(error)}`);
-      });
-    },
-    onSurfaceChange,
-    onTabSessionChanged: () => {
-      syncSessionsTree();
-      // A tab that now opens the session of a pending request sees it (and one that left it stops).
-      attention.refresh();
-    },
-    restoreSession: (paneId, sessionID) => {
-      controller.restorePane(paneId, sessionID);
-    },
-    paneShowing,
-    revealSurface: (paneId) => {
-      revealSurface(paneId, false);
-    },
-  });
+    preferencesSource,
+  );
   // In `sidebar` mode the side-bar view's pane exists from the start, attached BEFORE the server
   // state is applied so it receives the remembered session. Its callbacks read the pane lazily.
   if (mode === 'sidebar') attachSidebar(undefined);
-  const view = registerChatView(context.extensionUri, channel, {
-    onReady: () => {
-      // Issue #87: the provider marked the view `ready` before calling this, so `canDeliver` is
-      // true now; wakes any native notification that is waiting to learn the chat is showing.
-      gate?.changed();
-      if (mode !== 'sidebar') return;
-      const pane = ensureSidebar();
-      void controller.onPaneReady(pane.id).catch((error: unknown) => {
-        log.error(`answering webview ready failed: ${logErrorOf(error)}`);
-      });
+  const view = registerChatView(
+    context.extensionUri,
+    channel,
+    {
+      onReady: () => {
+        // Issue #87: the provider marked the view `ready` before calling this, so `canDeliver` is
+        // true now; wakes any native notification that is waiting to learn the chat is showing.
+        gate?.changed();
+        if (mode !== 'sidebar') return;
+        const pane = ensureSidebar();
+        void controller.onPaneReady(pane.id).catch((error: unknown) => {
+          log.error(`answering webview ready failed: ${logErrorOf(error)}`);
+        });
+      },
+      onMessage: (message) => {
+        if (sidebarPane === undefined) return;
+        void controller.handle(sidebarPane.id, message).catch((error: unknown) => {
+          log.error(`handling ${message.type} failed: ${logErrorOf(error)}`);
+        });
+      },
+      onVisibilityChange: () => {
+        onSurfaceChange();
+      },
     },
-    onMessage: (message) => {
-      if (sidebarPane === undefined) return;
-      void controller.handle(sidebarPane.id, message).catch((error: unknown) => {
-        log.error(`handling ${message.type} failed: ${logErrorOf(error)}`);
-      });
-    },
-    onVisibilityChange: () => {
-      onSurfaceChange();
-    },
-  });
+    preferencesSource,
+  );
   // P3=2 (issue #85): the notifications ask whether a surface can show the failure itself.
   gate?.attach(
     () => (sidebarPane !== undefined && view.provider.canDeliver) || panels.anyCanDeliver(),
@@ -1539,6 +1574,19 @@ export function registerChat(
         event.affectsConfiguration(AUTO_START_SETTING)
       ) {
         settings.changed();
+      }
+      if (
+        event.affectsConfiguration(CHAT_FONT_SIZE_SETTING) ||
+        event.affectsConfiguration(CHAT_CODE_FONT_SIZE_SETTING)
+      ) {
+        const next = readPreferences();
+        if (!sameUiPreferences(uiPreferences, next)) {
+          uiPreferences = next;
+          log.info(describeUiPreferences(next));
+          view.provider.preferencesChanged();
+          panels.preferencesChanged();
+          home.preferencesChanged();
+        }
       }
     }),
     vscode.commands.registerCommand(OPEN_SETTINGS_COMMAND_ID, async () => {

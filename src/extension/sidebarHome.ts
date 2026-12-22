@@ -24,6 +24,7 @@ import { HomeController, type HomeControllerDeps } from './homeController';
 import { homeModelItems, pickedRef } from './homeModelPick';
 import { parseModelSetting } from './modelPreference';
 import { registerHomeView } from './homeView';
+import type { UiPreferencesSource } from './uiPreferences';
 import {
   OPEN_CHANGED_FILE_COMMAND_ID,
   REFRESH_CHANGES_COMMAND_ID,
@@ -60,6 +61,8 @@ export interface SidebarHomeDeps {
   locale: string;
   extensionUri: vscode.Uri;
   channel: vscode.LogOutputChannel;
+  /** The interface preferences the Quick start view draws with (issue #236). */
+  uiPreferences: UiPreferencesSource;
   /**
    * What the Quick start view reads and does (its own sources and actions: see `HomeControllerDeps`),
    * plus the two subscriptions that tell it to look again. Each `on*` returns the unsubscribe.
@@ -91,6 +94,8 @@ export interface SidebarHome {
   activity(running: readonly string[]): void;
   /** Something the Quick start view draws changed (connection, catalog, pending requests, mode). */
   quickChanged(): void;
+  /** The interface preferences changed (issue #236): the Quick start view takes them. */
+  preferencesChanged(): void;
   /** Test mode: the state the Quick start view would get now. */
   quickState(): HomeState;
   /**
@@ -247,17 +252,23 @@ export function registerSidebarHome(deps: SidebarHomeDeps): SidebarHome {
       tap?.(message);
     },
   });
-  const homeView = registerHomeView(deps.extensionUri, deps.channel, deps.log, {
-    onReady: () => {
-      quick.onReady();
+  const homeView = registerHomeView(
+    deps.extensionUri,
+    deps.channel,
+    deps.log,
+    {
+      onReady: () => {
+        quick.onReady();
+      },
+      onMessage: (message) => {
+        void quick.onMessage(message);
+      },
+      onClosed: () => {
+        quick.onClosed();
+      },
     },
-    onMessage: (message) => {
-      void quick.onMessage(message);
-    },
-    onClosed: () => {
-      quick.onClosed();
-    },
-  });
+    deps.uiPreferences,
+  );
   const unsubscribeQuick = [
     deps.quick.onActivity(() => {
       quick.changed();
@@ -319,6 +330,9 @@ export function registerSidebarHome(deps: SidebarHomeDeps): SidebarHome {
     },
     quickChanged: () => {
       quick.changed();
+    },
+    preferencesChanged: () => {
+      homeView.provider.preferencesChanged();
     },
     quickState: () => quick.buildState(),
     quickMessage: async (raw) => {

@@ -10,6 +10,7 @@
 
 import type { ConnectionState } from './protocol';
 import { field, isNonEmptyString, isPlainObject } from './protocol';
+import type { UiPreferencesMessage } from './uiPreferences';
 
 /**
  * Longest text one `home.start` may carry. Our own choice: the compose guard of the chat
@@ -77,10 +78,14 @@ export interface HomeState {
   waiting: HomeWaiting[];
 }
 
-/** Host to home webview. `home.result` answers a `home.start` or `home.stop` by its `requestId`. */
+/**
+ * Host to home webview. `home.result` answers a `home.start` or `home.stop` by its `requestId`;
+ * `ui.preferences` (issue #236) carries the same settings the chat gets.
+ */
 export type HomeHostToWebview =
   | { type: 'home.state'; state: HomeState }
-  | { type: 'home.result'; requestId: string; ok: boolean; error?: string };
+  | { type: 'home.result'; requestId: string; ok: boolean; error?: string }
+  | UiPreferencesMessage;
 
 /** Home webview to host. */
 export type HomeWebviewToHost =
@@ -198,11 +203,12 @@ export function isHomeWebviewToHost(value: unknown): value is HomeWebviewToHost 
 
 /**
  * Shallow guard for messages arriving at the home webview from the host: a plain object with one
- * of the two known `type`s. Shallow on purpose, like `isSettingsHostToWebview`: the host is our
- * own typed code and the state is rendered as text, never as HTML.
+ * of the three known `type`s (`home.state`, `home.result`, `ui.preferences`). Shallow on purpose,
+ * like `isSettingsHostToWebview`: the host is our own typed code and the state is rendered as
+ * text, never as HTML; the preferences are read again with `readUiPreferences` before use.
  */
 export function isHomeHostToWebview(value: unknown): value is HomeHostToWebview {
   if (!isPlainObject(value)) return false;
   const type = field(value, 'type');
-  return type === 'home.state' || type === 'home.result';
+  return type === 'home.state' || type === 'home.result' || type === 'ui.preferences';
 }

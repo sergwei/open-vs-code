@@ -14,6 +14,9 @@
  * editor's own token colors to a webview, so they are approximations, and some themes leave the
  * `symbolIcon-*` ones equal to the foreground (HYPOTHESIS, check with the F5: theme point).
  * Nothing here is applied through a `style` attribute: the CSP forbids it.
+ * Font sizes (issue #236): `--ovc-font-size`, `--ovc-code-font-size` and
+ * `--ovc-inline-code-font-size` are set on the root by `uiPreferences.ts` from VS Code's chat
+ * settings, and exist only while the user has set one; every use falls back to the theme's size.
  * `field-sizing: content` lets the textarea grow with its text (HYPOTHESIS that the Chromium of
  * VS Code 1.105+ supports it; otherwise the box keeps its minimum height and still works).
  */
@@ -60,6 +63,7 @@ body {
   gap: 8px;
   padding: 8px 0;
   box-sizing: border-box;
+  font-size: var(--ovc-font-size, var(--vscode-font-size));
 }
 
 .visually-hidden {
@@ -124,6 +128,17 @@ button.secondary:hover:not(:disabled),
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/*
+ * A large `chat.fontSize` in a narrow side bar moves New session to a second line instead of pushing
+ * the page sideways (issue #236). In `em`, which here is the font size of `.app`: at the normal 13 px
+ * it needs less than 130 px, so the header of someone who set no size does not change.
+ */
+@container (max-width: 10em) {
+  .chat-header {
+    flex-wrap: wrap;
+  }
 }
 
 .chat-title {
@@ -558,6 +573,8 @@ button.secondary:hover:not(:disabled),
 .instruction-input {
   flex: 1 1 auto;
   min-width: 0;
+  /* A field does not inherit by itself, so it would keep its own size beside a larger chat. */
+  font-size: inherit;
 }
 
 .instruction-add button[aria-disabled='true'],
@@ -1100,7 +1117,7 @@ button.jump-latest {
   background: var(--vscode-textCodeBlock-background);
   color: var(--vscode-editor-foreground, var(--vscode-foreground));
   font-family: var(--vscode-editor-font-family);
-  font-size: var(--vscode-editor-font-size);
+  font-size: var(--ovc-code-font-size, var(--vscode-editor-font-size));
   border-radius: var(--ovc-radius-sm);
 }
 
@@ -1500,7 +1517,7 @@ button.jump-latest {
 
 .md code {
   font-family: var(--vscode-editor-font-family);
-  font-size: var(--vscode-editor-font-size);
+  font-size: var(--ovc-inline-code-font-size, var(--vscode-editor-font-size));
   color: var(--vscode-textPreformat-foreground);
   background: var(--vscode-textPreformat-background);
   border-radius: var(--ovc-radius-sm);
@@ -1588,7 +1605,7 @@ button.jump-latest {
   padding: 6px 8px;
   overflow-x: auto;
   font-family: var(--vscode-editor-font-family);
-  font-size: var(--vscode-editor-font-size);
+  font-size: var(--ovc-code-font-size, var(--vscode-editor-font-size));
   font-weight: var(--vscode-editor-font-weight);
   color: var(--vscode-editor-foreground, var(--vscode-foreground));
 }
@@ -2849,7 +2866,7 @@ button.settings-toggle {
 .request-resources code,
 .request-always code {
   font-family: var(--vscode-editor-font-family);
-  font-size: var(--vscode-editor-font-size);
+  font-size: var(--ovc-inline-code-font-size, var(--vscode-editor-font-size));
   color: var(--vscode-textPreformat-foreground);
   background: var(--vscode-textPreformat-background);
   border-radius: var(--ovc-radius-sm);
@@ -3924,7 +3941,7 @@ button.home-tool[data-action='settings'] {
   padding: 4px 6px;
   resize: vertical;
   font-family: inherit;
-  font-size: inherit;
+  font-size: var(--ovc-font-size, inherit);
   color: var(--vscode-input-foreground);
   background: var(--vscode-input-background);
   border: 1px solid var(--vscode-input-border, transparent);

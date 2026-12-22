@@ -61,7 +61,8 @@ export class SettingsPanel implements vscode.Disposable {
 
   /**
    * Opens the tab in the active column, or reveals it when it is already open. The tab title goes
-   * through `l10n.t` when the tab is created.
+   * through `l10n.t` when the tab is created. The document is rendered with no interface
+   * preferences (issue #236): the chat's font sizes do not apply to this tab.
    */
   show(): void {
     if (this.panel !== undefined) {
@@ -75,7 +76,8 @@ export class SettingsPanel implements vscode.Disposable {
       chatWebviewOptions(this.extensionUri),
     );
     this.panel = panel;
-    renderChatWebview(panel.webview, this.extensionUri, this.channel, 'settings');
+    // No interface preferences (issue #236): the chat's font sizes are not for this tab.
+    renderChatWebview(panel.webview, this.extensionUri, this.channel, 'settings', {});
     this.subscriptions.push(
       panel.webview.onDidReceiveMessage((raw: unknown) => {
         this.receive(raw);

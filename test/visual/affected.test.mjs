@@ -22,6 +22,16 @@ describe('selectForFiles', () => {
     });
   });
 
+  // Issue #236: both ends of the interface preferences select their groups, not the full run that
+  // an unmapped file would. FABRICATED list.
+  it('maps the interface preference modules to the render, home and composer groups', () => {
+    for (const file of ['src/extension/uiPreferences.ts', 'webview-ui/src/uiPreferences.ts']) {
+      const result = selectForFiles([file]);
+      expect(result.mode, file).toBe('groups');
+      expect([...result.groups].sort(), file).toEqual(['composer', 'home', 'render']);
+    }
+  });
+
   // E3-work-mode: the pure Auto decision and the destructive-command classifier select the
   // `requests` group (step 44); the controller that wires them stays cross-cutting. FABRICATED lists.
   it('maps the work mode modules to the requests group', () => {

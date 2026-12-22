@@ -14,6 +14,8 @@ import { connectSettingsHost, postSettings } from './settings/settingsHost';
 import { createSettingsStore } from './settings/settingsStore';
 import { createSettingsUi } from './settings/settingsUiState';
 import { createChatStore } from './store/chatStore';
+import { readUiPreferences } from '../../src/shared/uiPreferences';
+import { bootUiPreferences, createUiPreferences } from './uiPreferences';
 import { createUiState } from './uiState';
 import { vscodeApi } from './vscode';
 
@@ -45,10 +47,18 @@ if (surface === 'settings') {
   // The Quick start view (issue #187): its own tiny store, protocol and listener.
   const store = createRoot(() => createHomeStore());
   const ui = createHomeUi(vscodeApi);
+  // The interface preferences of the HTML go in before the first render (issue #236).
+  const preferences = createRoot(() =>
+    createUiPreferences(bootUiPreferences(document), document.documentElement),
+  );
   render(() => <HomeApp store={store} send={postHome} ui={ui} />, root);
   // The listener goes up before `home.ready` leaves: `connectHomeHost` does both in order.
   connectHomeHost((message) => {
-    store.apply(message);
+    if (message.type === 'ui.preferences') {
+      preferences.apply(readUiPreferences(message.preferences));
+    } else {
+      store.apply(message);
+    }
   });
 } else {
   // The store lives in its own root: it is created once for the whole document and never disposed.
@@ -56,11 +66,21 @@ if (surface === 'settings') {
   // The draft and the prompt history come from the webview state of the previous document, if any
   // (VS Code destroys the iframe when the view is hidden).
   const uiState = createUiState(vscodeApi);
+  // The interface preferences of the HTML go in before the first render (issue #236).
+  const preferences = createRoot(() =>
+    createUiPreferences(bootUiPreferences(document), document.documentElement),
+  );
   render(() => <App store={store} send={post} uiState={uiState} />, root);
 
   // Order matters: the listener must exist BEFORE `ready` is posted, because the host answers
   // `ready` with the connection state and a snapshot, and a message that arrives before the
   // listener would be lost (the host does not queue, see `ChatViewProvider`).
-  listenHost(store.apply);
+  listenHost((message) => {
+    if (message.type === 'ui.preferences') {
+      preferences.apply(readUiPreferences(message.preferences));
+    } else {
+      store.apply(message);
+    }
+  });
   post({ type: 'ready' });
 }

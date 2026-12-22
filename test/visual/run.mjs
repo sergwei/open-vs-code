@@ -23336,6 +23336,278 @@ try {
       await setTheme(DARK).catch(() => undefined);
     }
   });
+
+  // Issue #236: the chat takes `chat.fontSize` and `chat.editor.fontSize` from VS Code. One turn
+  // with Markdown, inline code, a code block and tool output, in Dark only (a size does not depend
+  // on the theme). F0 untouched settings: today's sizes. F1 20 / 18 applied to the SAME document.
+  // F2 at 20, 300 and 170 px: nothing sideways outside. F3 the view hidden and shown, with the
+  // change made before and after hiding it: the new document is born with the size in its HTML. F4 a chat tab and the Quick start box at 16, live.
+  // F5 a tab hidden behind another takes the change when it returns, without a new document.
+  // F6 no `style` attribute in the body and no CSP error. NOT covered: sizes above 20, a theme
+  // change while a size is set, macOS, Linux.
+  await step('56 chat font size (issue #236)', async () => {
+    const DARK = 'Default Dark Modern';
+    const originalWidth = await sideBarPx();
+    let homeWeb;
+    const homeLogs = [];
+    const setSizes = (fontSize, codeFontSize) =>
+      writeSettings(vscode.userDataDir, {
+        'chat.fontSize': fontSize,
+        'chat.editor.fontSize': codeFontSize,
+      });
+    /** How many times `needle` is in the extension logs of this window. */
+    const logCount = (needle) => {
+      let total = 0;
+      const walk = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else if (entry.name === 'OpenCode.log') {
+            total += fs.readFileSync(full, 'utf8').split(needle).length - 1;
+          }
+        }
+      };
+      walk(path.join(vscode.userDataDir, 'logs'));
+      return total;
+    };
+    /** Computed font sizes (px) of the components, `null` for one that is not in the document. */
+    const measureSizes = (doc) => {
+      const size = (selector) => {
+        const element = doc.querySelector(selector);
+        return element === null
+          ? null
+          : parseFloat(doc.defaultView.getComputedStyle(element).fontSize);
+      };
+      return {
+        editor: parseFloat(
+          doc.defaultView
+            .getComputedStyle(doc.documentElement)
+            .getPropertyValue('--vscode-editor-font-size'),
+        ),
+        app: size('.app'),
+        text: size('.message-assistant .md p'),
+        prompt: size('.prompt-text'),
+        inline: size('.message-assistant .md p code'),
+        code: size('.message-assistant .code-body'),
+        tool: size('.tool-output'),
+        meta: size('.message-assistant .message-meta'),
+      };
+    };
+    /** Waits for `.app` of `target` to measure `px`, then returns every size. */
+    const sizesAt = async (px, target = web) => {
+      await waitFor(async () => (await target.inDoc(measureSizes)).app === px, 10_000, 100);
+      return target.inDoc(measureSizes);
+    };
+    const near = (value, wanted) => value !== null && Math.abs(value - wanted) < 0.2;
+    const readDocument = () =>
+      web.inDoc((doc) => ({
+        meta: doc.querySelector('meta[name="open-vs-code-ui"]')?.getAttribute('content') ?? '',
+        marked: doc.defaultView.ovcStep56 === true,
+      }));
+    const markDocument = () =>
+      web.inDoc((doc) => {
+        doc.defaultView.ovcStep56 = true;
+      });
+    const toggleSideBar = () =>
+      page
+        .locator('.titlebar [aria-label^="Toggle Primary Side Bar"]')
+        .first()
+        .click({ timeout: 5_000 });
+    try {
+      await setTheme(DARK);
+      setSizes(undefined, undefined);
+      await setSideBarWidth(300);
+      check(await clickButton('New session'), 'New session is pressed');
+      await waitEmptyView();
+      assertNoWebviewErrors('before step 56');
+      await send('TOOLS MARKDOWN sizes');
+      check(
+        (await waitFor(
+          () => web.inDoc((doc) => doc.querySelector('.message-assistant .code-body') !== null),
+          20_000,
+          150,
+        )) === true,
+        'the turn shows its code block',
+      );
+      check(await waitIdle(60_000), 'the TOOLS MARKDOWN turn finished');
+      check(
+        await clickIn('.tool-card[data-tool="shell"] .tool-toggle'),
+        'the first shell card is opened',
+      );
+      await waitPresent('.tool-output');
+
+      // --- F0 untouched settings ------------------------------------------------------------------
+      let now = await web.inDoc(measureSizes);
+      check(
+        near(now.app, 13) &&
+          near(now.text, 13) &&
+          near(now.prompt, 13) &&
+          near(now.inline, now.editor) &&
+          near(now.code, now.editor) &&
+          near(now.tool, now.editor),
+        `F0 with no chat setting the text is 13 px and code follows the editor (${JSON.stringify(now)})`,
+      );
+      const metaRatio = now.meta === null ? 0 : now.meta / now.app;
+      await setSideBarWidth(170);
+      const plain = await web.inDoc((doc) => ({
+        wrap: doc.defaultView.getComputedStyle(doc.querySelector('.chat-header')).flexWrap,
+        overflow: doc.documentElement.scrollWidth - doc.documentElement.clientWidth,
+      }));
+      check(
+        plain.wrap === 'nowrap' && plain.overflow <= 1,
+        `F0 at 170 px wide the header keeps its one row (${JSON.stringify(plain)})`,
+      );
+      await setSideBarWidth(300);
+
+      // --- F1 live, same document -----------------------------------------------------------------
+      await markDocument();
+      setSizes(20, 18);
+      now = await sizesAt(20);
+      check(
+        near(now.app, 20) &&
+          near(now.text, 20) &&
+          near(now.prompt, 20) &&
+          near(now.inline, 20) &&
+          near(now.code, 18) &&
+          near(now.tool, 18) &&
+          near(now.meta, 20 * metaRatio),
+        `F1 chat.fontSize 20 sizes the text and chat.editor.fontSize 18 the code (${JSON.stringify(now)})`,
+      );
+      check((await readDocument()).marked, 'F1 the document was not rebuilt');
+      await shot('56a-font-20');
+
+      // --- F2 nothing sideways --------------------------------------------------------------------
+      for (const width of [300, 170]) {
+        await setSideBarWidth(width);
+        const fit = await web.inDoc(panelLayout, [
+          '.app',
+          '.chat-header button',
+          '.prompt-actions button',
+          '.send-button',
+        ]);
+        check(
+          fit.overflow <= 1 && fit.outside.length === 0 && fit.styled === 0,
+          `F2/F6 at 20 px and ${String(width)} px wide nothing is outside and no style attribute (${JSON.stringify(fit)})`,
+        );
+      }
+      await setSideBarWidth(300);
+
+      // --- F3 a new document is born with the size ------------------------------------------------
+      await toggleSideBar();
+      await waitFor(async () => (await sideBarPx()) === 0, 3_000, 100);
+      await toggleSideBar();
+      await waitFor(async () => (await sideBarPx()) > 0, 3_000, 100);
+      await openSidebarChat();
+      await waitConnected();
+      now = await sizesAt(20);
+      const shown = await readDocument();
+      check(
+        !shown.marked && shown.meta.includes('"fontSize":20') && near(now.app, 20),
+        `F3 the view shown again is a new document with the size in its HTML (${JSON.stringify(shown)}, app ${String(now.app)})`,
+      );
+      await toggleSideBar();
+      await waitFor(async () => (await sideBarPx()) === 0, 3_000, 100);
+      const hiddenLine = 'ui preferences: font size 17, code font size 18';
+      const hiddenBefore = logCount(hiddenLine);
+      setSizes(17, 18);
+      await waitFor(() => logCount(hiddenLine) > hiddenBefore, 10_000, 100);
+      await toggleSideBar();
+      await waitFor(async () => (await sideBarPx()) > 0, 3_000, 100);
+      await openSidebarChat();
+      await waitConnected();
+      now = await sizesAt(17);
+      const reborn = await readDocument();
+      check(
+        reborn.meta.includes('"fontSize":17') && near(now.app, 17),
+        `F3 a change made while the view is hidden is in the HTML it returns with (${JSON.stringify(reborn)}, app ${String(now.app)})`,
+      );
+      assertNoWebviewErrors('F6 step 56 in the side bar');
+
+      // --- F4 a chat tab and Quick start, live ----------------------------------------------------
+      const sidebarChat = drivenChatId;
+      await closeAllEditors();
+      setLocation('editor');
+      // The Quick start pane appearing is the sign that VS Code took the new location.
+      await waitFor(
+        async () =>
+          (await page.locator('.part.sidebar .pane-header', { hasText: /quick start/i }).count()) >
+          0,
+        10_000,
+        100,
+      );
+      await command('OpenCode: New Session');
+      await connectToNew(sidebarChat);
+      await waitConnected();
+      await setQuickStartFolded(false);
+      const homeId = await waitFor(
+        async () => {
+          const ids = await page
+            .locator(CHAT_FRAME)
+            .evaluateAll((frames) => frames.map((frame) => frame.name));
+          for (const id of ids) if (await isHomeFrame(id)) return id;
+          return undefined;
+        },
+        15_000,
+        300,
+      );
+      check(homeId !== undefined, 'F4 the Quick start view is on screen');
+      homeWeb = await openWebview(vscode.port, homeLogs, 10_000, homeId);
+      const measureHome = (doc) => {
+        const size = (selector) => {
+          const element = doc.querySelector(selector);
+          return element === null
+            ? null
+            : parseFloat(doc.defaultView.getComputedStyle(element).fontSize);
+        };
+        return { box: size('.home-box'), pill: size('.home-pill') };
+      };
+      setSizes(16, 18);
+      now = await sizesAt(16);
+      await waitFor(async () => (await homeWeb.inDoc(measureHome)).box === 16, 10_000, 100);
+      const home = await homeWeb.inDoc(measureHome);
+      check(
+        near(now.app, 16) && near(now.prompt, 16) && near(home.box, 16) && near(home.pill, 12),
+        `F4 the chat tab and the Quick start box take 16 px and its pills stay at 12 (${JSON.stringify([now.app, now.prompt, home])})`,
+      );
+      await shot('56b-tab-and-quick-start');
+
+      // --- F5 a hidden tab catches up -------------------------------------------------------------
+      const chatTab = (await chatTabs()).find((tab) => tab.active);
+      check(chatTab !== undefined && chatTab.text !== '', 'F5 the active chat tab is found');
+      await markDocument();
+      await command('New Untitled Text File');
+      await waitFor(async () => (await visibleChatId()) !== drivenChatId, 5_000, 100);
+      const line = 'ui preferences: font size 18, code font size 18';
+      const before = logCount(line);
+      setSizes(18, 18);
+      check(
+        (await waitFor(() => logCount(line) > before, 10_000, 200)) === true,
+        'F5 the host took the change with the chat tab hidden',
+      );
+      await page
+        .locator('.tab', { hasText: chatTab?.text ?? '' })
+        .first()
+        .click();
+      now = await sizesAt(18);
+      check(
+        near(now.app, 18) && (await readDocument()).marked,
+        `F5 the tab is at 18 px when it returns and is the same document (app ${String(now.app)})`,
+      );
+      check(
+        (await web.inDoc(panelLayout, ['.app'])).styled === 0,
+        'F6 no style attribute in the body of the chat tab',
+      );
+      assertNoWebviewErrors('step 56');
+    } finally {
+      setSizes(undefined, undefined);
+      homeWeb?.close();
+      await closeAllEditors().catch(() => undefined);
+      setLocation('sidebar');
+      if ((await sideBarPx().catch(() => 1)) === 0) await toggleSideBar().catch(() => undefined);
+      await setSideBarWidth(Math.round(originalWidth)).catch(() => undefined);
+      await openSidebarChat().catch(() => undefined);
+    }
+  });
 } catch (error) {
   // Before the first step: the run could not start (exit 2). Later: an unexpected failure.
   if (!started) startupError = error;

@@ -66,6 +66,43 @@ describe('contributed settings', () => {
   });
 });
 
+describe('the chat font sizes of VS Code (issue #236)', function () {
+  this.timeout(40_000);
+
+  /**
+   * The contract the extension rests on, asked of a real VS Code: an untouched `chat.fontSize`
+   * reports a default (13) and no user value, so `inspect` can tell "not set" from "set".
+   */
+  it('reports an untouched chat.fontSize as a default with no user value', () => {
+    const inspected = vscode.workspace.getConfiguration('chat').inspect('fontSize');
+    assert.strictEqual(inspected?.defaultValue, 13);
+    assert.strictEqual(inspected.globalValue, undefined);
+  });
+
+  /**
+   * The host follows the setting both ways: writing `chat.fontSize` logs the new preferences and
+   * removing it logs the return to the theme's size. It asserts the log, not the webview (that is
+   * `test:visual` step 56). The value found is restored in a `finally`.
+   */
+  it('logs the new size when chat.fontSize is written and when it is removed', async () => {
+    const extension = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(extension, `${EXTENSION_ID} is not installed in the test instance`);
+    await extension.activate();
+    const config = vscode.workspace.getConfiguration('chat');
+    const found = config.inspect('fontSize')?.globalValue;
+    const log = await openLogCursor();
+    try {
+      await config.update('fontSize', 20, vscode.ConfigurationTarget.Global);
+      await log.waitFor('ui preferences: font size 20, code font size default', 8000);
+      log.mark();
+      await config.update('fontSize', undefined, vscode.ConfigurationTarget.Global);
+      await log.waitFor('ui preferences: font size default, code font size default', 8000);
+    } finally {
+      await config.update('fontSize', found, vscode.ConfigurationTarget.Global);
+    }
+  });
+});
+
 describe('the General settings of the Settings tab', function () {
   this.timeout(40_000);
 

@@ -5,6 +5,7 @@
 
 import * as vscode from 'vscode';
 import { isWebviewToHost, type WebviewToHost } from '../shared/protocol';
+import type { UiPreferences } from '../shared/uiPreferences';
 import { hostBundle } from './l10nBoot';
 import { buildWebviewHtml, createNonce, type ChatSurface } from './webviewHtml';
 
@@ -41,6 +42,8 @@ export function chatWebviewOptions(extensionUri: vscode.Uri): vscode.WebviewOpti
  * `settingsPanel.ts` shares this CSP, these resource roots and this bundle check. The validation
  * of what that tab sends is NOT {@link parseWebviewMessage} (the chat guard): the settings guard is
  * `isSettingsWebviewToHost`, applied by `settingsPanel.ts`.
+ * `uiPreferences` (issue #236) goes into the HTML as it is at this moment: a document that is
+ * rendered again later must be given the current ones.
  * E11-i18n: the language and the bundle of VS Code go into the HTML (`vscode.env.language` and
  * `hostBundle` of `l10nBoot.ts`, `undefined` in English); this is the only call site of
  * `buildWebviewHtml`, so the three surfaces get them.
@@ -55,6 +58,7 @@ export function renderChatWebview(
   extensionUri: vscode.Uri,
   channel: vscode.LogOutputChannel,
   surface: ChatSurface,
+  uiPreferences: UiPreferences,
 ): void {
   const distWebview = vscode.Uri.joinPath(extensionUri, ...WEBVIEW_DIST_SEGMENTS);
   const scriptUri = vscode.Uri.joinPath(distWebview, ...SCRIPT_SEGMENTS);
@@ -68,6 +72,7 @@ export function renderChatWebview(
     surface,
     locale: vscode.env.language,
     l10nBundle: hostBundle,
+    uiPreferences,
   });
   void warnIfBundleMissing(channel, [scriptUri, styleUri]);
 }

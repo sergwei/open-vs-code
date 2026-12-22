@@ -69,6 +69,8 @@ const TRANSVERSAL = [
  * mapping is by the title of that step, not measured. The chat panel tabs (`webview-ui/src/panel/`
  * and the host modules `sessionInstructions`, `sessionTranscript` and `sessionExportUi`, issue #188)
  * map to the new group `panel`, which holds steps 54 and 55; also by the title of those steps.
+ * The interface preference modules (issue #236) map to `render` and `home`, the groups of step 56,
+ * and to `composer`, whose fields take the chat's size.
  * UNVERIFIED: that these extras are enough; a
  * regression found outside the chosen groups means the rule is too narrow, so widen it or make
  * the file cross-cutting.
@@ -116,6 +118,10 @@ export const AFFECTED_RULES = [
     pattern:
       /^src\/extension\/(serverConfig|providerAuth|providerAuthUi|settingsController|settingsPanel)\.ts$/,
     groups: ['config'],
+  },
+  {
+    pattern: /^src\/extension\/uiPreferences\.ts$|^webview-ui\/src\/uiPreferences\.ts$/,
+    groups: ['render', 'home', 'composer'],
   },
   { pattern: /^webview-ui\/src\/requests\//, groups: ['requests'] },
   // E3-work-mode: the pure decision of Auto and the destructive-command classifier (step 44).

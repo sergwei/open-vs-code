@@ -23,6 +23,18 @@ describe('index.css', () => {
     expect(css).not.toMatch(/\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\(/i);
   });
 
+  /**
+   * A new code block or tool output styled with the editor's size alone would ignore
+   * `chat.editor.fontSize` (issue #236): every use of it must be the fallback of an `--ovc-*` one.
+   */
+  it('uses the editor font size only behind a chat preference', () => {
+    const uses = css.match(/var\(--vscode-editor-font-size\)/g) ?? [];
+    const behind =
+      css.match(/var\(--ovc-[a-z-]*font-size, var\(--vscode-editor-font-size\)\)/g) ?? [];
+    expect(uses.length).toBeGreaterThan(0);
+    expect(behind.length).toBe(uses.length);
+  });
+
   it('covers high contrast and reduced motion', () => {
     expect(css).toContain('--vscode-contrastBorder');
     expect(css).toContain('--vscode-contrastActiveBorder');
