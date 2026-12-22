@@ -30,7 +30,7 @@ const ask: PermissionAsk = {
 function setup(
   options: {
     ask?: PermissionAsk;
-    sameSessionCount?: number;
+    sameBatchCount?: number;
     toolName?: string;
     origin?: { title: string; onOpen?(): void };
   } = {},
@@ -42,7 +42,7 @@ function setup(
   const mounted = mount(() => (
     <PermissionCard
       ask={options.ask ?? ask}
-      sameSessionCount={options.sameSessionCount ?? 1}
+      sameBatchCount={options.sameBatchCount ?? 1}
       toolName={options.toolName}
       origin={options.origin}
       replying={replying()}
@@ -189,12 +189,12 @@ describe('content', () => {
     expect(container.textContent).not.toContain('Open session');
   });
 
-  it('warns that Reject also rejects the other pending requests of the session', () => {
-    const { container } = setup({ sameSessionCount: 3 });
+  it('warns that Reject also rejects the other pending requests of the response', () => {
+    const { container } = setup({ sameBatchCount: 3 });
     expect(container.textContent).toContain('also rejects the 2 other pending requests');
-    const single = setup({ sameSessionCount: 2 });
+    const single = setup({ sameBatchCount: 2 });
     expect(single.container.textContent).toContain('also rejects the 1 other pending request of');
-    const alone = setup({ sameSessionCount: 1 });
+    const alone = setup({ sameBatchCount: 1 });
     expect(alone.container.textContent).not.toContain('also rejects');
   });
 
@@ -235,11 +235,11 @@ describe('in Spanish (E11-i18n)', () => {
 
   it('reads the title, the buttons and the cascade hint from the shipped catalog', () => {
     useSpanish();
-    const { container, button, sent } = setup({ sameSessionCount: 3, toolName: 'read' });
+    const { container, button, sent } = setup({ sameBatchCount: 3, toolName: 'read' });
     expect(must(container, '.request-title').textContent).toBe('Permiso necesario: Leer');
     expect(must(container, '.request-tool').textContent).toBe('Solicitado por la herramienta read');
     expect(must(container, '.request-hint').textContent).toBe(
-      'Rechazar también rechaza 2 solicitudes pendientes más de esta sesión.',
+      'Rechazar también rechaza 2 solicitudes pendientes más de esta respuesta.',
     );
     expect(must(container, '.request-resources').getAttribute('aria-label')).toBe('Recursos');
     for (const name of [

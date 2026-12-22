@@ -251,7 +251,7 @@ describe('permission card buttons', () => {
     mounted = mount(() => (
       <PermissionCard
         ask={ask}
-        sameSessionCount={1}
+        sameBatchCount={1}
         replying={false}
         onSent={() => undefined}
         onEscape={() => undefined}

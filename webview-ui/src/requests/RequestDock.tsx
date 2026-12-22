@@ -26,6 +26,21 @@ const NO_BREAK_SPACE = String.fromCharCode(0xa0);
 type Ask = { kind: 'permission'; ask: PermissionAsk } | { kind: 'form'; ask: FormAsk };
 
 /**
+ * Whether rejecting `ask` makes the server reject `other` too (true for `ask` itself).
+ *
+ * Why the message and not only the session: since opencode 2.3.1 a reject settles the pending
+ * requests with the same session AND the same `source.messageID` (`core/src/permission.ts` of the
+ * v2.6.7 tag, `reply`); before, it settled the whole session. Two requests without a source count
+ * as one batch, because the server compares `undefined` with `undefined`. An opencode older than
+ * 2.3.1 can therefore reject more than the card announces: accepted, since pending requests of one
+ * session normally come from the one step it is running (HYPOTHESIS; to check it, list the pending
+ * requests of a session with background work).
+ */
+function sameBatch(ask: PermissionAsk, other: PermissionAsk): boolean {
+  return other.sessionID === ask.sessionID && other.tool?.messageID === ask.tool?.messageID;
+}
+
+/**
  * The dock of pending requests (issues #18/#44), fixed between the conversation and the prompt box.
  *
  * Shows every pending request the host sent this surface (it does not filter: since issue #77 E4
@@ -348,10 +363,8 @@ export function RequestDock(props: {
                   >
                     <PermissionCard
                       ask={ask}
-                      sameSessionCount={
-                        state.requests.permissions.filter(
-                          (other) => other.sessionID === ask.sessionID,
-                        ).length
+                      sameBatchCount={
+                        state.requests.permissions.filter((other) => sameBatch(ask, other)).length
                       }
                       toolName={toolNameOf(ask)}
                       origin={originOf(ask.sessionID)}
