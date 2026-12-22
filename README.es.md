@@ -14,7 +14,7 @@ de trabajo y habla con él por HTTP. No tiene relación con opencode ni con Micr
 
 ![Pestaña de chat en la que leer .env está pendiente de aprobación: sobre el cuadro del prompt hay una tarjeta de permiso con botones para permitir una vez, permitir siempre, rechazar y rechazar con comentarios](https://raw.githubusercontent.com/sergwei/open-vs-code/main/docs/images/permission-card.png)
 
-> **Solo funciona con opencode v2** (versión mayor 2, probada con la 2.2.7). La rama 1.x
+> **Solo funciona con opencode v2** (versión mayor 2, probada con la 2.6.7). La rama 1.x
 > (`opencode-ai`) no sirve para esta extensión.
 
 ## Requisitos
