@@ -431,7 +431,7 @@ export type ToolRef = { messageID: string; partID: string };
  */
 export type WorkMode = 'manual' | 'auto';
 
-/** User answer to a permission request. `reject` also rejects every pending one of the session (server side). */
+/** User answer to a permission request. `reject` also rejects the pending ones of the same message (server side). */
 export type PermissionDecision = 'once' | 'always' | 'reject';
 
 /**

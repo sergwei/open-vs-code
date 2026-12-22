@@ -97,6 +97,32 @@ function setup() {
 }
 
 describe('listing', () => {
+  // Protects the warning of Reject from counting requests the server will NOT reject: since opencode
+  // 2.3.1 only those of the same session and message go with it. Fabricated requests.
+  it('counts for the Reject warning only the requests of the same session and message', () => {
+    const { store, card } = setup();
+    const from = (messageID: string) => ({ tool: { messageID, partID: 'call' } });
+    store.apply(
+      snapshot({
+        permissions: [
+          permission('per_a1', 'ses_1', from('msg_a')),
+          permission('per_a2', 'ses_1', from('msg_a')),
+          permission('per_b', 'ses_1', from('msg_b')),
+          permission('per_child', 'ses_child', from('msg_a')),
+          permission('per_none1'),
+          permission('per_none2'),
+          permission('per_none3'),
+        ],
+      }),
+    );
+    expect(card('per_a1').textContent).toContain('the 1 other pending request of this response');
+    expect(card('per_b').textContent).not.toContain('also rejects');
+    expect(card('per_child').textContent).not.toContain('also rejects');
+    expect(card('per_none1').textContent).toContain(
+      'the 2 other pending requests of this response',
+    );
+  });
+
   it('shows permissions before forms, each group in arrival order', () => {
     const { store, container } = setup();
     store.apply(

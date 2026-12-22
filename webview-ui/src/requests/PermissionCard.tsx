@@ -30,20 +30,22 @@ export interface RequestOrigin {
  * sends `always`. The same panel has a "Manage saved permissions" button (`permissions.manage`,
  * served by the host with the QuickPick that revokes rules), so the way back from an "Always" is
  * not only the palette command; it stays enabled while an answer is in flight, since it answers
- * nothing. Reject says it also rejects the other pending requests of the session when there
- * are (`sameSessionCount` > 1), because the server does. While `replying` every button is locked
- * and the card says "Sending…"; `error` (the server's answer to a failed reply) is shown with
- * `role="alert"`. Escape asks the dock to move the focus back to the prompt (`onEscape`): it must
- * NOT reject, because a reject cascades to every request of the session.
+ * nothing. Reject says it also rejects the other pending requests of the same response when
+ * there are (`sameBatchCount` > 1), because the server does (see `sameBatch` in `RequestDock`).
+ * While `replying` every button is locked and the card says "Sending…"; `error` (the server's
+ * answer to a failed reply) is shown with `role="alert"`. Escape asks the dock to move the focus back to
+ * the prompt (`onEscape`): it must NOT reject, because a reject cascades to every request of that
+ * response.
  *
  * Accessibility: a `section` with `role="group"` named by its heading and described by its body,
- * focusable by code (`tabindex="-1"`) so `ui.focus` can bring a screen reader to it. VERIFIED by
- * `PermissionCard.test.tsx` in jsdom (messages, locking, wording); the look, the focus order and
+ * focusable by code (`tabindex="-1"`) so `ui.focus` can bring a screen reader to it. Protected
+ * by `PermissionCard.test.tsx` in jsdom (messages, locking, wording); the look, the focus order and
  * a real screen reader are UNVERIFIED (F5 points 1, 5, 6).
  */
 export function PermissionCard(props: {
   ask: PermissionAsk;
-  sameSessionCount: number;
+  /** Pending requests a Reject would settle, this one included. */
+  sameBatchCount: number;
   toolName?: string;
   origin?: RequestOrigin;
   replying: boolean;
@@ -61,17 +63,17 @@ export function PermissionCard(props: {
   const preview = () => previewResources(props.ask.resources);
   const saved = () => describeSave(props.ask.save, props.ask.action);
   const canAlways = () => props.ask.save.length > 0;
-  const othersRejected = () => Math.max(0, props.sameSessionCount - 1);
-  /** The warning that Reject takes the other pending requests of the session with it. */
+  const othersRejected = () => Math.max(0, props.sameBatchCount - 1);
+  /** The warning that Reject takes the other pending requests of the same response with it. */
   const cascadeText = () =>
     plural(
       othersRejected(),
       l10n.t(
-        'Rejecting also rejects the {0} other pending request of this session.',
+        'Rejecting also rejects the {0} other pending request of this response.',
         othersRejected(),
       ),
       l10n.t(
-        'Rejecting also rejects the {0} other pending requests of this session.',
+        'Rejecting also rejects the {0} other pending requests of this response.',
         othersRejected(),
       ),
     );
