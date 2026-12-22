@@ -15,6 +15,11 @@ command and default keyboard shortcut the extension contributes. A test
 | `openVsCode.mods.enabled` | machine | `true` | Load the mods in the OpenCode mods folder. A mod is JavaScript that runs with your user's permissions in its own worker thread; it is **not** sandboxed. Turn it off to load none, in every workspace. A workspace cannot change it. To turn off one mod in one workspace use the mods button of the prompt bar (see [mods.md](mods.md)). |
 | `openVsCode.chatLocation` | window | `editor` | Where the chat lives: `editor` (one editor tab per session, and the OpenCode view lists the sessions) or `sidebar` (one chat in the OpenCode view). Any other value counts as `editor`. |
 
+The extension also reads two settings of VS Code itself. `chat.fontSize` sizes the text of the chat
+and the Quick start box, and `chat.editor.fontSize` the code blocks, tool output and diffs. Only a
+value you set counts (user or workspace, kept between 6 and 100); with none, the chat uses
+the sizes of the window and the editor.
+
 ## Commands
 
 All commands are in the Command Palette under the **OpenCode** category, except the ones without a

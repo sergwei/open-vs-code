@@ -20,6 +20,13 @@ español, pero no falta ningún cambio de los que nota el usuario.
 
 ### English
 
+#### Added
+
+- **The chat follows VS Code's chat font sizes.** `chat.fontSize` sizes the text of the chat and the
+  Quick start box, and `chat.editor.fontSize` its code blocks, tool output and diffs; a change
+  applies at once. If you had set them for VS Code's own chat, this chat now uses them too; if you
+  set neither, nothing changes.
+
 #### Changed
 
 - **Built and tested against opencode 2.6.7** (was 2.2.7). Any opencode v2 still works; another
@@ -38,6 +45,13 @@ español, pero no falta ningún cambio de los que nota el usuario.
   with another one. The extension now waits for opencode to finish loading, up to 15 seconds.
 
 ### Español
+
+#### Añadido
+
+- **El chat usa los tamaños de letra del chat de VS Code.** `chat.fontSize` marca el tamaño del
+  texto del chat y de la caja de inicio rápido, y `chat.editor.fontSize` el de sus bloques de código,
+  salidas de herramientas y diffs; el cambio se aplica al momento. Si los tenías puestos para el chat
+  de VS Code, ahora este chat también los usa; si no has puesto ninguno, no cambia nada.
 
 #### Cambiado
 

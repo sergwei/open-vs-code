@@ -102,6 +102,9 @@ Search for "OpenCode" in Settings. The ones people change most:
 `openVsCode.mods.enabled` and the full list, every command and the keyboard shortcuts are in
 [Settings, commands and shortcuts](https://github.com/sergwei/open-vs-code/blob/main/docs/commands.md).
 
+The chat takes its font sizes from VS Code's own `chat.fontSize` (text) and `chat.editor.fontSize`
+(code blocks, tool output and diffs).
+
 ## Main limitations
 
 - Only opencode v2, and only a server on the local machine.
