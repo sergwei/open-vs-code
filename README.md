@@ -14,7 +14,7 @@ and talks to it over HTTP. It is not affiliated with opencode or with Microsoft.
 
 ![A chat tab where a read of .env waits for approval: a permission card above the prompt box with the buttons Allow once, Always allow, Reject and Reject with feedback](docs/images/permission-card.png)
 
-> **Only opencode v2 is supported** (major version 2, tested with 2.2.7). The 1.x line
+> **Only opencode v2 is supported** (major version 2, tested with 2.6.7). The 1.x line
 > (`opencode-ai`) does not work with this extension.
 
 ## Requirements

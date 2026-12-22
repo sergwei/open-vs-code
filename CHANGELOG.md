@@ -18,6 +18,46 @@ español, pero no falta ningún cambio de los que nota el usuario.
 
 ## [Unreleased]
 
+### English
+
+#### Changed
+
+- **Built and tested against opencode 2.6.7** (was 2.2.7). Any opencode v2 still works; another
+  version only leaves a warning in the log. opencode 2.6 upgrades its session database the first
+  time it runs, and an older opencode may not be able to read it afterwards.
+- **Auto mode leaves to you the permissions your organization reserves for a person.** opencode 2.6
+  marks them when a managed policy requires it; Auto approves the rest as before.
+- Updated DOMPurify, which cleans the HTML of the replies, to 3.5.2.
+
+#### Fixed
+
+- **The warning when you reject a permission counts the right requests.** Since 2.3.1, opencode only
+  rejects the other pending requests of the same response, not all those of the session.
+- **Your model is respected right after opencode starts.** Recent versions answer with incomplete
+  lists while they load, so your model could be reported as not offered and a new chat could start
+  with another one. The extension now waits for opencode to finish loading, up to 15 seconds.
+
+### Español
+
+#### Cambiado
+
+- **Compilada y probada con opencode 2.6.7** (antes, 2.2.7). Sigue funcionando con cualquier
+  opencode v2; si la versión es otra, solo queda un aviso en el registro. La primera vez que se
+  ejecuta, opencode 2.6 actualiza su base de datos de sesiones, y puede que un opencode anterior ya
+  no sepa leerla.
+- **El modo Auto te deja a ti los permisos que tu organización reserva a una persona.** opencode 2.6
+  los marca cuando una política gestionada lo exige; el resto los sigue aprobando igual que antes.
+- DOMPurify, que limpia el HTML de las respuestas, pasa a la 3.5.2.
+
+#### Corregido
+
+- **El aviso al rechazar un permiso ya cuenta bien las solicitudes.** Desde la 2.3.1, opencode solo
+  rechaza las demás solicitudes pendientes de la misma respuesta, no todas las de la sesión.
+- **Se respeta tu modelo nada más arrancar opencode.** Las versiones recientes contestan con listas
+  incompletas mientras cargan, así que podía avisar de que tu modelo no estaba disponible o empezar un
+  chat nuevo con otro. Ahora la extensión espera a que opencode termine de cargar, 15 segundos como
+  mucho.
+
 ## [1.1.1] - 2026-11-19
 
 ### English
