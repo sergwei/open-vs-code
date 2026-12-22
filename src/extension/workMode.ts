@@ -33,7 +33,7 @@ export interface AutoAsk {
   id: string;
   action: string;
   resources: readonly string[];
-  /** The request's `metadata` as the wire sends it; only `edit` reads it (`files[].status`). */
+  /** The request's `metadata` as the wire sends it; read for `required` and, in an `edit`, `files[].status`. */
   metadata?: { [key: string]: unknown };
 }
 
@@ -72,20 +72,21 @@ function editNeedsAsk(ask: Pick<AutoAsk, 'resources' | 'metadata'>): boolean {
  * - going outside the project: `external_directory`;
  * - a destructive or unclassifiable shell command ({@link commandNeedsAsk}; each resource is one
  *   command), and an `edit` that deletes, moves or has an unknown shape ({@link editNeedsAsk});
- * - `doom_loop`.
+ * - `doom_loop`;
+ * - anything a managed policy says a person must approve: opencode marks it with
+ *   `metadata.required: true`, whatever the action (`core/src/permission.ts` at v2.6.7, read), and
+ *   its own automatic mode leaves it out too. UNVERIFIED against a server with such a policy.
  * The shell test is a HEURISTIC and what opencode's own configuration allows without asking never
  * reaches Auto at all (see `destructiveCommand.ts`). `doom_loop` is HYPOTHESIS: in 2.0.32 nobody
  * was found to emit it (search of the tag, 07/11/2026); if it never arrives the clause is inert.
  * That a `shell` request carries its commands in `resources` is read in `tool/plugin/shell.ts`
  * L138-146 (tag 843a6c51), and that `external_directory` is the action name for access outside the
  * project in `file-access.ts` L130-160; neither was seen on a real server.
- * VERIFIED by `workMode.test.ts` "keeps secrets, external_directory and doom_loop for the user",
- * "approves what is none of those", "keeps destructive shell commands and shell secrets for the
- * user, any resource of the request" and "keeps an edit that deletes, moves or has an unknown shape
- * and approves one that creates or modifies" (fabricated asks: they pin the criterion, not what the
- * server emits).
+ * Protected by the describe "keepsForUser" of `workMode.test.ts` (fabricated asks: they pin the
+ * criterion, not what the server emits).
  */
 export function keepsForUser(ask: Pick<AutoAsk, 'action' | 'resources' | 'metadata'>): boolean {
+  if (ask.metadata?.['required'] === true) return true;
   if (ask.action === 'doom_loop' || ask.action === 'external_directory') return true;
   if (ask.action === 'read') return ask.resources.some(isSecretPath);
   if (ask.action === 'shell') return ask.resources.some(commandNeedsAsk);
