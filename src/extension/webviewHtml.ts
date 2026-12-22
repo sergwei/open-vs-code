@@ -1,6 +1,7 @@
 import * as l10n from '@vscode/l10n';
 import { randomBytes } from 'node:crypto';
 import type { L10nBundle } from '../shared/l10n';
+import type { UiPreferences } from '../shared/uiPreferences';
 
 /** Inputs of {@link buildWebviewHtml}. All URIs are already passed through `asWebviewUri`. */
 export interface WebviewHtmlOptions {
@@ -30,6 +31,11 @@ export interface WebviewHtmlOptions {
    * E11-i18n).
    */
   l10nBundle: L10nBundle | undefined;
+  /**
+   * The interface settings of the moment (issue #236): written as `<meta name="open-vs-code-ui">`
+   * so the first render already has them. `{}` when the user set none.
+   */
+  uiPreferences: UiPreferences;
 }
 
 /**
@@ -88,6 +94,8 @@ function escapeAttribute(value: string): string {
  * Code 1.144.0, 30/10/2026, 0 FAIL): "ok   B7 the chat in a tab has no Sessions button and keeps
  * New session (surface "tab", Sessions button false, New session true)" and "ok   B7 the chat in
  * the side bar view keeps its Sessions button (surface "view", Sessions button true)".
+ * A third meta carries the interface settings as JSON (issue #236), escaped the same way; the
+ * document applies them through CSSOM, so no inline style and no change to the CSP.
  * E11-i18n: `<html lang>` carries `locale` and a second meta carries the bundle as JSON, both
  * escaped as attributes. The CSP is untouched because a `<meta>` is not a script. The "Loading..."
  * fallback is translated with the host's `@vscode/l10n` configuration, so it needs `l10nBoot.ts`
@@ -120,6 +128,7 @@ export function buildWebviewHtml(options: WebviewHtmlOptions): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="open-vs-code-surface" content="${escapeAttribute(options.surface)}">
   <meta name="open-vs-code-l10n" content="${escapeAttribute(JSON.stringify(options.l10nBundle ?? {}))}">
+  <meta name="open-vs-code-ui" content="${escapeAttribute(JSON.stringify(options.uiPreferences))}">
   <link rel="stylesheet" href="${escapeAttribute(options.styleUri)}">
 </head>
 <body>

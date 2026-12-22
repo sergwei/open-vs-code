@@ -12,6 +12,7 @@ import { chatWebviewOptions, parseWebviewMessage, renderChatWebview } from './ch
 import { CHAT_PANEL_VIEW_TYPE } from './ids';
 import type { ServerLog } from './opencodeServer';
 import { emptyTitle } from './sessionDisplay';
+import type { UiPreferencesSource } from './uiPreferences';
 
 /** What the panels need from the chat side; `registerChat` wires each one to the controller. */
 export interface ChatPanelsHost {
@@ -73,8 +74,9 @@ interface PanelEntry {
  * retainContextWhenHidden enabled", vscode.d.ts 1.105), so a hidden tab drops what is posted to it
  * (`canDeliver` is false) and, when it becomes visible again, {@link ChatPanelsHost.onResync}
  * brings it up to date; there is no new `ready` to do it. Memory is held per open tab, without a
- * cap. The title of a tab follows its session (`ChatTabs.observe`, fed by every message posted to
- * the pane, delivered or not), and the icon is a fixed pair of SVGs (decision Q6=1). Stable log
+ * cap. Interface preferences (issue #236) go to a tab before the answer to its `ready`, when a
+ * setting changes and when a hidden tab returns, before the resync. The title of a tab follows its
+ * session (`ChatTabs.observe`, fed by every message posted to the pane, delivered or not), and the icon is a fixed pair of SVGs (decision Q6=1). Stable log
  * lines: `chat tab created (pane N)`, `chat tab revealed (pane N)`, `chat tab closed (pane N)`.
  * VERIFIED in VS Code 1.144.0 on Windows 11 (29/10/2026, `npm run test:integration`): "opens one
  * tab per New Session, each with a ready document" (two `created`, two `webview ready`, label
@@ -97,7 +99,21 @@ export class ChatPanels {
     private readonly log: ServerLog,
     private readonly tabs: ChatTabs,
     private readonly host: ChatPanelsHost,
+    private readonly preferences: UiPreferencesSource,
   ) {}
+
+  /**
+   * The interface preferences changed: every tab that can take a message gets them now; a hidden
+   * one gets them when it returns (issue #236). Their HTML is left alone: the context is retained.
+   */
+  preferencesChanged(): void {
+    for (const [paneId, entry] of this.entries) this.postPreferences(paneId, entry);
+  }
+
+  /** Sends the current preferences to one tab, dropped like any message if it cannot take it. */
+  private postPreferences(paneId: number, entry: PanelEntry): void {
+    this.post(paneId, entry, { type: 'ui.preferences', preferences: this.preferences.current() });
+  }
 
   /** The ids of the open tabs. */
   ids(): number[] {
@@ -211,8 +227,9 @@ export class ChatPanels {
   /**
    * The wiring shared by a new tab and a restored one: attaches the pane, registers the tab,
    * subscribes to the panel, renders the webview and logs `chat tab created (pane N)` or `chat tab
-   * restored (pane N)`. Returns the pane id. For a restored panel the session is bound to the pane
-   * before the document exists, so its `ready` is answered with that session. The pane is attached
+   * restored (pane N)`. A `ready` and a return from hidden send the interface preferences (issue
+   * #236) before the host's answer. Returns the pane id. For a restored panel the session is bound
+   * to the pane before the document exists, so its `ready` is answered with that session. The pane is attached
    * with `ownRequestsOnly`, so its dock lists only the requests of its session lineage.
    */
   private adopt(panel: vscode.WebviewPanel, origin: PanelOrigin): number {
@@ -253,6 +270,7 @@ export class ChatPanels {
         if (message === undefined) return;
         if (message.type === 'ready') {
           entry.ready = true;
+          this.postPreferences(paneId, entry);
           this.host.onReady(paneId);
           return;
         }
@@ -265,7 +283,10 @@ export class ChatPanels {
         const visible = panel.visible;
         const returned = visible && !entry.visible;
         entry.visible = visible;
-        if (returned && entry.ready) this.host.onResync(paneId);
+        if (returned && entry.ready) {
+          this.postPreferences(paneId, entry);
+          this.host.onResync(paneId);
+        }
         this.host.onSurfaceChange();
       }),
       panel.onDidDispose(() => {
@@ -279,7 +300,13 @@ export class ChatPanels {
         for (const subscription of entry.subscriptions) subscription.dispose();
       }),
     );
-    renderChatWebview(panel.webview, this.extensionUri, this.channel, 'tab');
+    renderChatWebview(
+      panel.webview,
+      this.extensionUri,
+      this.channel,
+      'tab',
+      this.preferences.current(),
+    );
     this.log.info(
       `chat tab ${origin.kind === 'restored' ? 'restored' : 'created'} (pane ${String(paneId)})`,
     );

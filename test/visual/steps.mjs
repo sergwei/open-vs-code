@@ -188,6 +188,9 @@
  * an ESTIMATE, nobody has timed it in a full run (it comes from `--steps` runs): two turns, 4 loops
  * of 4 themes, 2 widths and the two save dialogs of Export. Each new group also gets a rule in
  * `affected.mjs`.
+ * The step 56 (issue #236: the chat takes VS Code's chat font sizes, in the side bar, a tab and the
+ * Quick start view) needs the 1, sends prompts and is in the groups `render` and `home`. Its
+ * `budgetS` of 40 is an ESTIMATE, nobody has timed it.
  * Every step after the 1 needs the 1, except the 25:
  * it is the step that opens the chat webview (`openChat`) and waits for the connection, which the
  * plan's table counted as "connected" and not as a step. VERIFIED by `--steps 8` on 27/10/2026
@@ -273,6 +276,7 @@ export const STEPS = [
   // is 22.3, rounded up to 25. Two turns, 4 theme loops, 2 widths, two save dialogs. Not timed in a
   // full run.
   { id: '55', needs: ['1'], sendsPrompt: true, groups: ['panel'], budgetS: 25 },
+  { id: '56', needs: ['1'], sendsPrompt: true, groups: ['render', 'home'], budgetS: 40 },
 ];
 
 /** Every valid id, in canonical order. */

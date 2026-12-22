@@ -239,6 +239,7 @@ const HOST_SAMPLES: SamplesOf<HostToWebview> = {
     ],
     error: { code: 'UnexpectedStatus', message: 'could not read the instructions' },
   },
+  'ui.preferences': { type: 'ui.preferences', preferences: { fontSize: 20, codeFontSize: 18 } },
   'prompt.compose': {
     type: 'prompt.compose',
     text: 'Explain what @src/a.ts#2-3 does.',

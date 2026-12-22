@@ -14,7 +14,10 @@ import { buildWebviewHtml, createNonce } from './webviewHtml';
 
 const nonce = 'AAAAAAAAAAAAAAAAAAAAAA==';
 
-/** Fabricated options with plain URIs; individual tests override what they exercise. */
+/**
+ * Fabricated options with plain URIs and no interface preferences; individual tests override what
+ * they exercise.
+ */
 function options(overrides: Partial<Parameters<typeof buildWebviewHtml>[0]> = {}) {
   return {
     cspSource: 'https://file+.vscode-resource.vscode-cdn.net',
@@ -24,6 +27,7 @@ function options(overrides: Partial<Parameters<typeof buildWebviewHtml>[0]> = {}
     surface: 'view' as const,
     locale: 'en',
     l10nBundle: undefined,
+    uiPreferences: {},
     ...overrides,
   };
 }
@@ -123,6 +127,22 @@ describe('buildWebviewHtml', () => {
       .replaceAll('&amp;', '&');
     expect(JSON.parse(decoded)).toEqual(bundle);
     expect(cspOf(html)).toBe(cspOf(buildWebviewHtml(options())));
+  });
+
+  /**
+   * The first render of a new document takes the font sizes from this meta (issue #236): the JSON
+   * must survive the attribute escaping and must not loosen the CSP. Fabricated sizes; the parse
+   * is done by hand here, the real reader is covered by `webview-ui/src/uiPreferences.test.ts`.
+   */
+  it('writes the interface preferences in their meta, with the same CSP', () => {
+    const uiPreferences = { fontSize: 20, codeFontSize: 18 };
+    const html = buildWebviewHtml(options({ uiPreferences }));
+
+    const match = /<meta name="open-vs-code-ui" content="([^"]*)">/.exec(html);
+    const decoded = (match?.[1] ?? '').replaceAll('&quot;', '"');
+    expect(JSON.parse(decoded)).toEqual(uiPreferences);
+    expect(cspOf(html)).toBe(cspOf(buildWebviewHtml(options())));
+    expect(buildWebviewHtml(options())).toContain('<meta name="open-vs-code-ui" content="{}">');
   });
 
   it('writes an empty bundle and lang en when VS Code is in English', () => {

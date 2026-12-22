@@ -16,6 +16,7 @@ import type {
   HomeState,
   HomeWaiting,
 } from '../../../src/shared/homeProtocol';
+import type { UiPreferencesMessage } from '../../../src/shared/uiPreferences';
 
 /** A `home.result`, as the component sees it. */
 export interface HomeResult {
@@ -40,8 +41,11 @@ export interface HomeStore {
   state: Accessor<HomeState | undefined>;
   /** The lists of the last state with stable row identities (running by sessionID, waiting by `kind:id`, MCP by name). */
   lists: HomeLists;
-  /** Applies one host message; `home.result` goes to the listeners in the order it arrived. */
-  apply(message: HomeHostToWebview): void;
+  /**
+   * Applies one host message; `home.result` goes to the listeners in the order it arrived.
+   * `ui.preferences` does not come here: `index.tsx` hands it to `uiPreferences.ts`.
+   */
+  apply(message: Exclude<HomeHostToWebview, UiPreferencesMessage>): void;
   /** Subscribes to results; returns the function that unsubscribes. */
   onResult(listener: (result: HomeResult) => void): () => void;
 }

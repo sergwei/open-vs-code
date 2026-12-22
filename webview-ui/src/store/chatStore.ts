@@ -3,7 +3,8 @@
  *
  * PURE with respect to VS Code: it never calls `acquireVsCodeApi` and imports nothing from the
  * host, so Vitest drives it without DOM. `apply` is exhaustive over `HostToWebview` through
- * `dispatch` + `Handlers`, so a new protocol message cannot be forgotten.
+ * `dispatch` + `Handlers`, so a new protocol message cannot be forgotten. `ui.preferences` does
+ * nothing here: it is not chat state, `index.tsx` hands it to `uiPreferences.ts`.
  *
  * Why it is written this way (skill solid-webview §2, §3):
  *  - `<For>` decides by object identity, so a message or part that changes must keep its object:
@@ -493,6 +494,7 @@ function emptyOpen(): OpenView {
  * `open.instructions` is absent, keeps the open session's, and a removal or a server that goes away
  * empties them.
  * VERIFIED by the `instructions (issue #188)` cases of `chatStore.test.ts` (fabricated messages).
+ * `ui.preferences` (issue #236) is accepted and changes nothing: it is not chat state.
  */
 export function createChatStore(): ChatStore {
   const [state, setState] = createStore<ChatState>({
@@ -621,6 +623,9 @@ export function createChatStore(): ChatStore {
   };
 
   const handlers: Handlers<HostToWebview> = {
+    // Issue #236: not chat state. `index.tsx` hands it to `uiPreferences.ts` before it gets here.
+    'ui.preferences': () => undefined,
+
     catalog: (m) => {
       setState('catalog', m.catalog);
     },

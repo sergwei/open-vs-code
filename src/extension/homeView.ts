@@ -12,6 +12,7 @@ import {
 import { renderChatWebview } from './chatWebview';
 import { HOME_VIEW_ID } from './ids';
 import type { ServerLog } from './opencodeServer';
+import type { UiPreferencesSource } from './uiPreferences';
 
 /** What the view reports to the controller. */
 export interface HomeViewHandlers {
@@ -35,6 +36,8 @@ export interface HomeViewHandlers {
  * goes through `vscode.setState` on its side. Incoming messages pass `isHomeWebviewToHost`; a
  * rejected one logs a warning naming its `type` (control characters out, 64 characters at most) and
  * nothing else.
+ * Interface preferences (issue #236), as in `ChatViewProvider`: sent before the answer to each
+ * `ready`, and the HTML is rendered again while the view is hidden after a change.
  * VERIFIED (Windows 11, VS Code 1.145.2, 08/11/2026): the `fake-server` case "starts a conversation
  * from the home view: one tab, a new session, prompt accepted" passed in a 69-passing run, and
  * the full `test:visual` run of the branch (same day) printed "ok   L1 with chatLocation sidebar the Quick start pane is gone and with
@@ -44,13 +47,45 @@ export interface HomeViewHandlers {
 export class HomeViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private ready = false;
+  /** The preferences changed since the view's HTML was rendered. */
+  private staleHtml = false;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly channel: vscode.LogOutputChannel,
     private readonly log: ServerLog,
     private readonly handlers: HomeViewHandlers,
+    private readonly preferences: UiPreferencesSource,
   ) {}
+
+  /**
+   * The interface preferences changed: a visible document gets them as a message, and the stored
+   * HTML is rendered again now if the view is hidden, or when it next is (issue #236).
+   */
+  preferencesChanged(): void {
+    this.postPreferences();
+    this.staleHtml = true;
+    this.refreshStaleHtml();
+  }
+
+  /** Sends the current preferences; dropped like any message when the document cannot take it. */
+  private postPreferences(): void {
+    this.post({ type: 'ui.preferences', preferences: this.preferences.current() });
+  }
+
+  /** Renders the HTML of a hidden view again when it carries old preferences; else does nothing. */
+  private refreshStaleHtml(): void {
+    const view = this.view;
+    if (!this.staleHtml || view === undefined || view.visible) return;
+    this.ready = false;
+    this.render(view.webview);
+  }
+
+  /** Writes a new document into `webview`, with the preferences of this moment. */
+  private render(webview: vscode.Webview): void {
+    this.staleHtml = false;
+    renderChatWebview(webview, this.extensionUri, this.channel, 'home', this.preferences.current());
+  }
 
   /** True while the current document has sent `ready` and the view is visible (what {@link post} needs). */
   get canDeliver(): boolean {
@@ -62,7 +97,10 @@ export class HomeViewProvider implements vscode.WebviewViewProvider {
     if (this.canDeliver) void this.view?.webview.postMessage(message);
   }
 
-  /** Resolves a new document: HTML with the `home` surface, listeners of THIS view only. */
+  /**
+   * Resolves a new document: HTML with the `home` surface, listeners of THIS view only. Hiding the
+   * view also renders it again if its HTML carries old interface preferences (issue #236).
+   */
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.view = webviewView;
     this.ready = false;
@@ -74,6 +112,7 @@ export class HomeViewProvider implements vscode.WebviewViewProvider {
         if (!webviewView.visible) {
           this.ready = false;
           this.handlers.onClosed();
+          this.refreshStaleHtml();
         }
       }),
       webviewView.onDidDispose(() => {
@@ -83,13 +122,14 @@ export class HomeViewProvider implements vscode.WebviewViewProvider {
         for (const subscription of subscriptions) subscription.dispose();
       }),
     ];
-    renderChatWebview(webviewView.webview, this.extensionUri, this.channel, 'home');
+    this.render(webviewView.webview);
     this.log.info('home view resolved');
   }
 
   /**
    * Validates one raw message (the document is untrusted input). `home.ready` marks the document
-   * ready BEFORE calling `onReady`, so the state posted in answer is delivered.
+   * ready BEFORE calling `onReady`, so the state posted in answer is delivered, after the
+   * interface preferences (issue #236).
    */
   private receive(raw: unknown): void {
     if (!isHomeWebviewToHost(raw)) {
@@ -105,6 +145,7 @@ export class HomeViewProvider implements vscode.WebviewViewProvider {
     if (raw.type === 'home.ready') {
       this.ready = true;
       this.log.info('home webview ready');
+      this.postPreferences();
       this.handlers.onReady();
       return;
     }
@@ -112,14 +153,18 @@ export class HomeViewProvider implements vscode.WebviewViewProvider {
   }
 }
 
-/** Registers the provider under {@link HOME_VIEW_ID}; the disposable unregisters it. */
+/**
+ * Registers the provider under {@link HOME_VIEW_ID}; the disposable unregisters it. `preferences`
+ * is read at each render and each `ready`, not copied (issue #236).
+ */
 export function registerHomeView(
   extensionUri: vscode.Uri,
   channel: vscode.LogOutputChannel,
   log: ServerLog,
   handlers: HomeViewHandlers,
+  preferences: UiPreferencesSource,
 ): { provider: HomeViewProvider; disposable: vscode.Disposable } {
-  const provider = new HomeViewProvider(extensionUri, channel, log, handlers);
+  const provider = new HomeViewProvider(extensionUri, channel, log, handlers, preferences);
   return {
     provider,
     disposable: vscode.window.registerWebviewViewProvider(HOME_VIEW_ID, provider),

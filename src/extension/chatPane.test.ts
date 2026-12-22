@@ -105,8 +105,13 @@ describe('routeOf', () => {
     }
   });
 
+  /**
+   * What is not of one session or one request reaches every pane; `ui.preferences` (issue #236)
+   * included, or a font size change would repaint only one tab.
+   */
   it('broadcasts the news of the location', () => {
     for (const message of [
+      { type: 'ui.preferences', preferences: { fontSize: 20 } },
       { type: 'connection.state', connection: { state: 'starting' } },
       { type: 'session.status', sessionID: 's', status: { type: 'idle' } },
       { type: 'session.removed', sessionID: 's' },

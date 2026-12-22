@@ -340,6 +340,16 @@ export const TEST_SESSION_ANSWERS_COMMAND_ID = 'openVsCode.test.sessionAnswers';
  */
 export const TEST_SESSION_ORGANIZATION_COMMAND_ID = 'openVsCode.test.sessionOrganization';
 
+/**
+ * VS Code's own chat section, read and never contributed by us (issue #236): its keys give the
+ * font sizes of our chat.
+ */
+export const CHAT_SECTION = 'chat';
+/** Full id of VS Code's chat font size setting. */
+export const CHAT_FONT_SIZE_SETTING = `${CHAT_SECTION}.fontSize`;
+/** Full id of VS Code's chat code block font size setting. */
+export const CHAT_CODE_FONT_SIZE_SETTING = `${CHAT_SECTION}.editor.fontSize`;
+
 /** Configuration section (the prefix of every setting id). */
 export const CONFIG_SECTION = 'openVsCode';
 

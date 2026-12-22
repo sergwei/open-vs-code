@@ -34,6 +34,8 @@ later) and are type-checked by the root `npm run check-types`. Run the tests wit
 - `model.ts` - domain types (sessions, messages, parts, permissions, forms). Types only.
 - `protocol.ts` - the two unions (`HostToWebview`, `WebviewToHost`), the guards, `dispatch`,
   `Sender` / `Handlers` and `contentPartId`.
+- `uiPreferences.ts` - the settings the webviews draw with (`ui.preferences`) and the one reader
+  of their untrusted form.
 - `neutrality.test.ts` - fails if any file here imports a non-relative module.
 - `protocol.test.ts` - unit tests with FABRICATED data (they prove the guards' logic, not the
   opencode wire format).

@@ -104,7 +104,12 @@ describe('isHomeWebviewToHost', () => {
 });
 
 describe('isHomeHostToWebview', () => {
-  it('accepts the two host messages and nothing else', () => {
+  /**
+   * A host message the guard does not list is dropped by the view with no error: `ui.preferences`
+   * (issue #236) is the third one, beside `home.state` and `home.result`.
+   */
+  it('accepts the three host messages and nothing else', () => {
+    expect(isHomeHostToWebview({ type: 'ui.preferences', preferences: {} })).toBe(true);
     expect(isHomeHostToWebview({ type: 'home.state', state: {} })).toBe(true);
     expect(isHomeHostToWebview({ type: 'home.result', requestId: 'r', ok: true })).toBe(true);
     expect(isHomeHostToWebview({ type: 'settings.state' })).toBe(false);

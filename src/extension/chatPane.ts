@@ -86,9 +86,9 @@ export type MessageRoute = 'session' | 'all' | 'origin' | 'request';
  * got the ask is harmless and a pane that changed session meanwhile still clears the card.
  * Everything else (`connection.state`, `catalog`, `mods.state` (E10-mods: the whole state of the
  * mods UI, the same for every pane), `session.upserted|removed|status`,
- * `permission.resolved`, `form.resolved`, `notice`) belongs to the location and goes to all of
- * them. A `notice` caused by one pane's request is posted to that pane directly and never goes
- * through here.
+ * `permission.resolved`, `form.resolved`, `notice`, `ui.preferences` (issue #236)) belongs to the
+ * location and goes to all of them. A `notice` caused by one pane's request is posted to that pane
+ * directly and never goes through here.
  */
 export function routeOf(message: HostToWebview): MessageRoute {
   switch (message.type) {
@@ -122,6 +122,7 @@ export function routeOf(message: HostToWebview): MessageRoute {
     case 'permission.resolved':
     case 'form.resolved':
     case 'notice':
+    case 'ui.preferences': // #236: the user's settings, the same for every pane
       return 'all';
     case 'permission.asked':
     case 'form.asked':

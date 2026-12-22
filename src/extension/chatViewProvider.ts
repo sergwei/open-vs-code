@@ -4,6 +4,7 @@ import { plural } from '../shared/l10n';
 import type { HostToWebview, WebviewToHost } from '../shared/protocol';
 import { parseWebviewMessage, renderChatWebview } from './chatWebview';
 import { CHAT_VIEW_ID } from './ids';
+import type { UiPreferencesSource } from './uiPreferences';
 
 /** What the provider tells the chat controller; the controller never touches `vscode`. */
 export interface ChatViewHooks {
@@ -37,18 +38,54 @@ export interface ChatViewHooks {
  * Phase 3 (issue #19) adds the Activity Bar badge ({@link setBadge}, kept here because every
  * `resolveWebviewView` hands over a NEW `WebviewView` object that starts without a badge) and the
  * visibility hook.
+ * Interface preferences (issue #236): each `ready` gets `ui.preferences` BEFORE the controller's
+ * answer. A view is resolved once and VS Code reloads the stored HTML when a hidden one is shown
+ * again, so after a change the HTML is rendered anew while the view is hidden (never while visible:
+ * that would throw the document away).
  */
 export class ChatViewProvider implements vscode.WebviewViewProvider {
   private view: vscode.WebviewView | undefined;
   private ready = false;
   /** Number of pending requests the badge must show; survives the view being re-resolved. */
   private badgeCount = 0;
+  /** The preferences changed since the view's HTML was rendered. */
+  private staleHtml = false;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly channel: vscode.LogOutputChannel,
     private readonly hooks: ChatViewHooks,
+    private readonly preferences: UiPreferencesSource,
   ) {}
+
+  /**
+   * The interface preferences changed: a visible document gets them as a message, and the stored
+   * HTML is rendered again now if the view is hidden, or when it next is (issue #236).
+   */
+  preferencesChanged(): void {
+    this.postPreferences();
+    this.staleHtml = true;
+    this.refreshStaleHtml();
+  }
+
+  /** Sends the current preferences; dropped like any message when the document cannot take it. */
+  private postPreferences(): void {
+    this.post({ type: 'ui.preferences', preferences: this.preferences.current() });
+  }
+
+  /** Renders the HTML of a hidden view again when it carries old preferences; else does nothing. */
+  private refreshStaleHtml(): void {
+    const view = this.view;
+    if (!this.staleHtml || view === undefined || view.visible) return;
+    this.ready = false;
+    this.render(view.webview);
+  }
+
+  /** Writes a new document into `webview`, with the preferences of this moment. */
+  private render(webview: vscode.Webview): void {
+    this.staleHtml = false;
+    renderChatWebview(webview, this.extensionUri, this.channel, 'view', this.preferences.current());
+  }
 
   /** True while a resolved view exists and is visible; false before the first resolution. */
   get visible(): boolean {
@@ -119,10 +156,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    *
    * Options, HTML, nonce and the bundle check are {@link renderChatWebview}, shared with the
    * editor tabs (`chatPanels.ts`). The listener, the visibility handler and the dispose handler
-   * are disposed with the view.
-   * VERIFIED in F5 (Windows 11, 2026-10-20, issue #2): the bundle loads and "Chat view resolved"
-   * appears. The message path is VERIFIED by the integration suite only as far as `webview ready`
-   * reaching the log (`chatView.test.ts`); UNVERIFIED by eye until the F5 of issue #14.
+   * are disposed with the view. The visibility handler also renders again a hidden view whose HTML
+   * carries old interface preferences (issue #236).
    */
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     const webview = webviewView.webview;
@@ -135,7 +170,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         this.receive(raw);
       }),
       webviewView.onDidChangeVisibility(() => {
-        if (!webviewView.visible) this.ready = false;
+        if (!webviewView.visible) {
+          this.ready = false;
+          this.refreshStaleHtml();
+        }
         this.hooks.onVisibilityChange?.(webviewView.visible);
       }),
       webviewView.onDidDispose(() => {
@@ -148,7 +186,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }),
     ];
 
-    renderChatWebview(webview, this.extensionUri, this.channel, 'view');
+    this.render(webview);
     this.channel.info('Chat view resolved');
     this.applyBadge();
     this.hooks.onVisibilityChange?.(true);
@@ -158,13 +196,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    * Validates one raw message from the webview ({@link parseWebviewMessage}) and routes it.
    *
    * `ready` marks the document ready BEFORE calling `onReady`, so what the controller posts in
-   * answer is delivered. A message that fails the guard is dropped with a warning.
+   * answer is delivered; the interface preferences go out first, before anything the controller
+   * answers (the first paint already has them, from the HTML). A message that fails the guard is dropped with a warning.
    */
   private receive(raw: unknown): void {
     const message = parseWebviewMessage(raw, this.channel);
     if (message === undefined) return;
     if (message.type === 'ready') {
       this.ready = true;
+      this.postPreferences();
       this.hooks.onReady();
       return;
     }
@@ -175,16 +215,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 /**
  * Registers the chat view provider and returns it with its disposable.
  *
- * One call from `registerChat`. VERIFIED that the view id matches the `contributes.views` entry and
- * the view resolves with its bundle: F5 on Windows (2026-10-20) and the integration tests of
- * issue #41 in a real VS Code 1.142 on Windows, macOS and Linux (CI run 39414371746).
+ * One call from `registerChat`. `preferences` is read at each render and each `ready`, not copied
+ * (issue #236).
  */
 export function registerChatView(
   extensionUri: vscode.Uri,
   channel: vscode.LogOutputChannel,
   hooks: ChatViewHooks,
+  preferences: UiPreferencesSource,
 ): { provider: ChatViewProvider; disposable: vscode.Disposable } {
-  const provider = new ChatViewProvider(extensionUri, channel, hooks);
+  const provider = new ChatViewProvider(extensionUri, channel, hooks, preferences);
   return {
     provider,
     disposable: vscode.window.registerWebviewViewProvider(CHAT_VIEW_ID, provider),
