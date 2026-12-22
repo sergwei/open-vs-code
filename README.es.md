@@ -114,6 +114,9 @@ Busca "OpenCode" en Configuración. Estas son las opciones que más se tocan:
 [Settings, commands and shortcuts](https://github.com/sergwei/open-vs-code/blob/main/docs/commands.md)
 (en inglés).
 
+El chat toma el tamaño de letra de las opciones de VS Code `chat.fontSize` (texto) y
+`chat.editor.fontSize` (bloques de código, salidas de herramientas y diffs).
+
 ## Limitaciones principales
 
 - Solo opencode v2, y solo un servidor en la máquina local.
