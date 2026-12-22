@@ -8,6 +8,19 @@ const ask = (action: string, ...resources: string[]) => ({ id: 'p1', action, res
 
 describe('keepsForUser', () => {
   /**
+   * Protects: Auto answering a request that a company policy reserves for a person. The mark wins
+   * over the action, so the cases are ones Auto approves without it; only `true` counts.
+   * Fabricated metadata, with the key read in `core/src/permission.ts` at v2.6.7.
+   */
+  it('keeps what a managed policy requires a person to approve', () => {
+    for (const plain of [ask('read', 'src/a.ts'), ask('shell', 'ls'), ask('webfetch', 'x')]) {
+      expect(keepsForUser(plain)).toBe(false);
+      expect(keepsForUser({ ...plain, metadata: { required: true } })).toBe(true);
+      expect(keepsForUser({ ...plain, metadata: { required: false } })).toBe(false);
+    }
+  });
+
+  /**
    * Protects: Auto must not read the secrets of decision `secretos-y-borrados` (env files and the
    * common key and credential files), go outside the project (`external_directory`, which the
    * earlier decision approved) or answer a `doom_loop`.
