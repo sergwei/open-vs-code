@@ -150,6 +150,25 @@ function watchEvents(client: OpenCodeClient): {
   };
 }
 
+/**
+ * `model.list()` once it is no longer empty, or its last answer after 15 s (our own cap; the
+ * catalog came in about 1 s here), so the caller's assertion names the empty list.
+ *
+ * Why: since opencode 2.4.0 the first request answers `[]` while the location is still loading
+ * (up to 2.3.x it waited), so a single read right after the start says nothing about the catalog.
+ */
+async function listModelsOnceLoaded(
+  client: OpenCodeClient,
+): Promise<Awaited<ReturnType<OpenCodeClient['model']['list']>>> {
+  const deadline = Date.now() + 15_000;
+  let listed = await client.model.list();
+  while (listed.data.length === 0 && Date.now() < deadline) {
+    await sleep(100);
+    listed = await client.model.list();
+  }
+  return listed;
+}
+
 describe('real opencode', function () {
   let binary: string;
   // Guards the cleanup in `after`: when the suite is skipped nothing was changed to undo.
@@ -397,12 +416,11 @@ describe('real opencode', function () {
      * `model.list()` is `{location, data}` and every model maps through `toModelOption` without
      * throwing, with a numeric context limit above zero (the context line of issue #25 divides by
      * it), a `cost` array (what makes a model "free") and a `variants` array.
-     * VERIFIED (23/10/2026): "lists models the host can map, with the context limit, cost and
-     * variants" passed for every model of the real catalog. Not observed: a model without
-     * `limit.context` (the case would name it).
+     * Not observed: a model without `limit.context` (the case would name it).
      */
     it('lists models the host can map, with the context limit, cost and variants', async function () {
-      const listed = await own.client.model.list();
+      this.timeout(30_000);
+      const listed = await listModelsOnceLoaded(own.client);
       assert.ok(Array.isArray(listed.data), 'model.list().data is not an array');
       assert.ok(listed.data.length >= 1, 'the real catalog lists no model');
       for (const model of listed.data) {
@@ -513,7 +531,7 @@ describe('real opencode', function () {
           'session.agent.selected',
         );
 
-        const models = (await own.client.model.list()).data;
+        const models = (await listModelsOnceLoaded(own.client)).data;
         const model = models[0];
         assert.ok(model, 'the catalog lists no model to switch to');
         const variant = model.variants[0]?.id;
@@ -854,21 +872,12 @@ describe('real opencode', function () {
      * and the runner PROMOTES a pending item and calls the model. Before the fix the case ran a
      * model turn on every execution, and only passed because `whenIdle` retried `SessionBusyError`
      * until the turn ended. So the case now waits for that one `synthetic` in `inbox.list`, cancels
-     * it (`session.inbox.cancelled`), and after each `clear` waits for the run it woke to emit
-     * `session.execution.succeeded` (`untilSettled`); a `SessionBusyError` is now a failure.
-     * HYPOTHESIS: that event means the session is idle again; see the comment in `untilSettled`
-     * (the emitter runs before the coordinator drops the execution).
+     * it (`session.inbox.cancelled`), and after each `clear` waits for the session to be idle
+     * (`untilIdle`); a `SessionBusyError` is a failure.
+     * Up to 2.2.7 a `clear` with nothing pending still published `execution.started` and
+     * `succeeded`; 2.6.7 publishes neither, so the case does not ask for them.
      * Finally it asserts that its session saw no `session.step.started` and no
      * `session.inbox.delivered`, and no `execution.failed|interrupted`.
-     * VERIFIED (Windows 11, opencode 2.0.32, 02/11/2026): before the fix the case failed with
-     * "AssertionError [ERR_ASSERTION]: a model turn ran in a case that must not run one" and a
-     * `seen` of `session.inbox.enqueued,session.revert.staged,session.revert.cleared,session.execution.started,session.inbox.delivered,session.step.started,…,session.execution.succeeded`;
-     * after it, three runs of `--label real-opencode --grep "commits a revert"` printed
-     * "✔ stages, clears and commits a revert on a shell message". The same day, on the final code,
-     * the full `--label real-opencode` printed "19 passing" with
-     * "✔ stages, clears and commits a revert on a shell message (1700ms)".
-     * Observed: the `clear` after a commit also publishes `execution.started` and
-     * `execution.succeeded` with nothing to run, which is why `untilSettled(2)` follows it.
      * NOT observed: macOS/Linux, a model that is slow (the point of the fix is that it is not called).
      */
     it('stages, clears and commits a revert on a shell message', async function () {
@@ -916,29 +925,19 @@ describe('real opencode', function () {
           `no ${type}: ${seen.join()}`,
         );
       };
-      // Waits (10 s) for `count` runs of the session to have SUCCEEDED, and fails if one failed or
-      // was interrupted. A `clear` wakes the session (`execution.wake`), so the next call must wait
-      // for that run to end instead of retrying on `SessionBusyError`.
-      // HYPOTHESIS: after `session.execution.succeeded` the session is no longer active. Read in the
-      // tag 843a6c51, the order points the other way: `settled` (which publishes `succeeded`,
-      // `packages/core/src/session/execution.ts` L119-126) runs in the first `onExit` of
-      // `packages/core/src/session/run-coordinator.ts` (L101-105), BEFORE the second one (L106)
-      // calls `settle`, whose `executions.delete` (L118) is what `isActive` (L122) reads. So a window
-      // with the event seen and the session still active exists, but it is a few synchronous steps
-      // on the server against an SSE delivery plus two HTTP round trips (`session.get`, then
-      // `revert.stage`) on this side; after the second `clear` nothing here can be busy. Not
-      // observed in 4 runs on Windows (three of this case alone and the full real suite); if a
-      // `SessionBusyError` ever shows up right after this helper, poll `session.active()` instead.
-      const untilSettled = async (count: number): Promise<void> => {
+      // Waits (10 s) for the session to leave `session.active()` and fails if it does not, or if a
+      // run failed or was interrupted. A `clear` may wake the session, and the next call must not
+      // meet it busy. HYPOTHESIS: a wake is already visible in `active()` when `clear` answers; if
+      // it came later, the next `stage` would fail with `SessionBusyError`, not pass by mistake.
+      const untilIdle = async (): Promise<void> => {
         const total = (type: string): number => seen.filter((item) => item === type).length;
         const deadline = Date.now() + 10_000;
-        while (total('session.execution.succeeded') < count && Date.now() < deadline) {
+        let active = sessionID in (await own.client.session.active());
+        while (active && Date.now() < deadline) {
           await sleep(100);
+          active = sessionID in (await own.client.session.active());
         }
-        assert.ok(
-          total('session.execution.succeeded') >= count,
-          `session.execution.succeeded x${String(count)} not seen: ${seen.join()}`,
-        );
+        assert.ok(!active, `the session is still running: ${seen.join()}`);
         assert.strictEqual(total('session.execution.failed'), 0, `a run failed: ${seen.join()}`);
         assert.strictEqual(
           total('session.execution.interrupted'),
@@ -1028,7 +1027,7 @@ describe('real opencode', function () {
 
         await own.client.session.revert.clear({ sessionID });
         await untilSeen('session.revert.cleared', 1);
-        await untilSettled(1);
+        await untilIdle();
         assert.strictEqual((await own.client.session.get({ sessionID })).revert, undefined);
 
         await own.client.session.revert.stage({ sessionID, messageID: shellID });
@@ -1040,7 +1039,7 @@ describe('real opencode', function () {
 
         // A committed revert cannot be undone: `clear` resolves, says nothing, brings nothing back.
         await own.client.session.revert.clear({ sessionID });
-        await untilSettled(2);
+        await untilIdle();
         await sleep(1_000);
         assert.strictEqual(seen.filter((item) => item === 'session.revert.cleared').length, 1);
         assert.ok(
@@ -1608,35 +1607,40 @@ describe('real opencode', function () {
    * that opencode was about to load (so this is a DEVIATION from the plan, which used the
    * extension's server); the environment still comes from `buildServeEnv`, minus the password.
    * The control is skipped when the host already sets either name of the variable, in any
-   * spelling. `.opencode/plugins/` exists
-   * (empty) before each server starts, so the case does not depend on opencode watching a folder
-   * that was created later (the spike of Engram 1849 did not record that detail). Each server gets
-   * one `model.list()` BEFORE the plugin is written, because opencode loads the plugins of a
-   * location lazily, with the first request that instantiates it (`projectPlugins.ts`), and only
-   * a location that is already up has a watcher: the first run of this case, without that
-   * request, saw the control server NOT import the plugin within 10 s. The extension makes such
-   * requests right after the start, so a running server has the location up.
-   * VERIFIED (Windows 11, VS Code 1.144.1, opencode 2.0.32, 03/11/2026, `--label real-opencode`):
-   * "✔ does not run a plugin written while the server runs" (about 5 s), "20 passing"; with the
-   * line that sets the variable removed from `buildServeEnv`, the same run printed "AssertionError
-   * [ERR_ASSERTION]: the plugin ran although the file watcher is off", so the case does see a
-   * server whose watcher is on. NOT observed: macOS and Linux, and a plugin declared in
-   * `opencode.json`.
+   * spelling. `.opencode/plugins/` exists before each server starts, so the case does not depend on
+   * opencode watching a folder that was created later (the spike of Engram 1849 did not record
+   * that detail).
+   *
+   * That folder holds `early.js` from the start, and the late plugin is written only once
+   * that one has run: opencode loads the plugins of a location lazily, with the first request that
+   * reaches it (`projectPlugins.ts`), and since 2.4.0 that request answers BEFORE they are loaded.
+   * A plugin written in between can be part of the first scan and run, with the watcher on or
+   * off, which is the start-up window `watchServedPlugins` documents, not what this case is about.
+   * NOT observed: macOS and Linux, and a plugin declared in `opencode.json`.
    */
   it('does not run a plugin written while the server runs', async function () {
     this.timeout(READY_WAIT_MS * 2 + 60_000);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ovsc-hotplugin-'));
     const marker = path.join(root, 'marker.txt');
-    const writePlugin = (served: string): void => {
+    const writePlugin = (served: string, file = 'late.js', target = marker): void => {
       fs.writeFileSync(
-        path.join(served, '.opencode', 'plugins', 'late.js'),
-        `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(marker)}, 'loaded\\n');\nexport default {};\n`,
+        path.join(served, '.opencode', 'plugins', file),
+        `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(target)}, 'loaded\\n');\nexport default {};\n`,
       );
     };
+    const earlyMarker = (served: string): string => `${served}-early.txt`;
     const prepare = (name: string): string => {
       const served = path.join(root, name);
       fs.mkdirSync(path.join(served, '.opencode', 'plugins'), { recursive: true });
+      writePlugin(served, 'early.js', earlyMarker(served));
       return served;
+    };
+    // Reaches the location and waits (15 s, our own cap) until the plugins it started with have run.
+    const untilPluginsLoaded = async (client: OpenCodeClient, served: string): Promise<void> => {
+      await client.model.list();
+      const deadline = Date.now() + 15_000;
+      while (!fs.existsSync(earlyMarker(served)) && Date.now() < deadline) await sleep(50);
+      assert.ok(fs.existsSync(earlyMarker(served)), 'the plugin present at the start never ran');
     };
     const ownEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(buildServeEnv({}, 'unused', process.platform))) {
@@ -1651,7 +1655,7 @@ describe('real opencode', function () {
       if (!hostSetsWatcher) {
         const control = await startOwnServer(binary, prepare('control'), 'hotplugin-control-pw');
         try {
-          await control.client.model.list();
+          await untilPluginsLoaded(control.client, path.join(root, 'control'));
           writePlugin(path.join(root, 'control'));
           const deadline = Date.now() + 10_000;
           while (!fs.existsSync(marker) && Date.now() < deadline) await sleep(100);
@@ -1667,9 +1671,9 @@ describe('real opencode', function () {
       const served = prepare('served');
       const own = await startOwnServer(binary, served, 'hotplugin-pw', ownEnv);
       try {
-        await own.client.model.list();
+        await untilPluginsLoaded(own.client, served);
         writePlugin(served);
-        await sleep(3_000);
+        await sleep(3_000); // negative window: the late plugin must not run
         assert.ok(!fs.existsSync(marker), 'the plugin ran although the file watcher is off');
       } finally {
         await own.stop();

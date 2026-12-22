@@ -212,6 +212,15 @@ const MAX_RESOLVED_SESSIONS = 200;
 /** How many `session.get` of {@link ChatController.readSessions} run at once (own choice, Q12=1). */
 const RESOLVE_CONCURRENCY = 4;
 
+/**
+ * How long {@link ChatController.waitForPlugins} waits for opencode to load its plugins. Own choice:
+ * a real 2.6.7 took under 2 s, and the margin is for a slow disk or many plugins.
+ */
+const PLUGINS_WAIT_CAP_MS = 15_000;
+
+/** The pause between two of its reads (own choice: a local GET, and a prompt may be waiting). */
+const PLUGINS_WAIT_DELAY_MS = 250;
+
 /** Children whose messages one {@link ChatController.refreshSubagents} call reads (decision P4=1 of #189). */
 const MAX_SUBAGENT_READS = 10;
 
@@ -696,9 +705,9 @@ interface PaneRead {
  * {@link refreshSession} reads the row. `resync` also brings the lineage of the open session.
  * Issues #23/#24 (`E5-model-agent-selectors`, plan Engram #1011, decisions #1012) add the CATALOG:
  * `loadCatalog` reads models, providers, agents and the default model IN PARALLEL with `resync`
- * (not inside it: `model.list` waits for the plugins and must not delay the snapshot), keeps the
- * result in `catalog`, REPLACES it whole on every load (the host-registry rule) and pushes it to the
- * webview; the reload events of the server trigger it again, coalesced into at most one more run.
+ * (not inside it: it waits for the plugins of the server, which must not delay the snapshot), keeps
+ * the result in `catalog`, REPLACES it whole on every load (the host-registry rule) and pushes it to
+ * the webview; the reload events of the server trigger it again, coalesced into at most one more run.
  * The choice of model and agent is a draft in the webview and travels in `prompt.send`; `sendPrompt`
  * validates it against `catalog` and applies it just before the prompt (alternative discarded:
  * apply on every click, which adds `*-switched` noise and reconfigures a running turn).
@@ -939,6 +948,8 @@ export class ChatController {
   private catalogDirty = false;
   /** Bumped when the server goes away: a load that started for the old one must not publish. */
   private catalogEpoch = 0;
+  /** The epoch whose server spent the whole wait of {@link waitForPlugins} with no plugins. */
+  private pluginsWaitSpent: number | undefined;
   /** The pending re-read of an empty command list (issue #33), or `undefined`; see {@link scheduleCommandRetry}. */
   private commandRetryTimer: ReturnType<typeof setTimeout> | undefined;
   /** Bumped by every {@link cancelCommandRetry}; a re-read in flight compares it after its await. */
@@ -3737,20 +3748,19 @@ export class ChatController {
    * promise. The result REPLACES the previous catalog whole (a model that left must disappear);
    * a failed load keeps the previous one and writes a `warn` line, with no notice (the selectors
    * simply keep what they had). A load for a server that went away meanwhile is dropped.
-   * All four answers are `{ location, data }` (VERIFIED, planner spike against opencode 2.0.32,
-   * Windows 11, 21/10/2026; `model.default().data` is `null` when no model can be chosen).
+   * All four answers are `{ location, data }`; `model.default().data` is `null` when no model can be
+   * chosen. Since opencode 2.4 they do not wait for the plugins, so a server that just started
+   * answers empty or incomplete lists: {@link waitForPlugins} goes first, and this promise stays
+   * pending meanwhile, so a prompt is not judged against a catalog that is still loading.
    *
    * Issue #33: a fifth GET, `command.list`, runs in the same batch with its OWN failure handling:
    * if it fails, the catalog is still published, with the `commands` of the previous catalog (or
    * none the first time: absent, not `[]`) and a `warn` line `command list failed: <code>:
    * <message>`. The log line is `catalog loaded (<n> models, <m> agents, <k> commands)`, where
    * `<k>` is `no` when the list was never read. `command.updated` also triggers this reload.
-   * A real server answered `command.list` with `[]` on the first call after it started (VERIFIED
-   * in ONE run of the `real-opencode` case "lists the project commands and refuses an unknown one
-   * with CommandNotFoundError", Windows 11, opencode 2.0.32, 28/10/2026; not seen whether it
-   * happens every time or on other systems), so a load that reads `[]` also schedules
-   * {@link scheduleCommandRetry}: only `command.list` is read again, after 1, 2 and 4 s, until a
-   * list that is not empty arrives. A new full load, a stop or a restart of the server cancels it.
+   * `command.list` can also be `[]` on the first call after the server starts, so a load that
+   * publishes `[]` also schedules {@link scheduleCommandRetry}: only `command.list` is read again,
+   * after 1, 2 and 4 s, until a list that is not empty arrives. A new full load, a stop or a restart of the server cancels it.
    */
   loadCatalog(): Promise<void> {
     if (this.client === undefined || this.disposed) return Promise.resolve();
@@ -3790,7 +3800,49 @@ export class ChatController {
     }
   }
 
-  /** One catalog read for the server of `epoch`; see {@link loadCatalog}. Never throws. */
+  /**
+   * Resolves once the server has loaded its plugins, so the lists read next are complete.
+   *
+   * Models, providers and agents come from plugins, which opencode activates one after another:
+   * until the last one, a list can be empty or hold only some providers, and those of the user's
+   * configuration come last. So "the list has something" is not a sign of the end. `plugin.list`
+   * is: opencode fills it, built-in plugins included, when the activation finishes
+   * (`core/src/plugin.ts` at v2.6.7, read). It is read every {@link PLUGINS_WAIT_DELAY_MS}, up to
+   * {@link PLUGINS_WAIT_CAP_MS}; after that it goes on with what there is, and later calls for the
+   * same server do not wait again. A failing read also goes on: the list is only a signal, and the
+   * catalog reads that follow report their own failure. The caller checks `epoch` afterwards.
+   * UNVERIFIED: an npm plugin that opencode has to install first arrives in a later activation, so
+   * its models come with the server's own reload event.
+   */
+  private async waitForPlugins(client: ChatApi, epoch: number): Promise<void> {
+    const deadline = Date.now() + PLUGINS_WAIT_CAP_MS;
+    let waiting = false;
+    while (epoch === this.catalogEpoch && !this.disposed) {
+      try {
+        if ((await client.plugin.list()).data.length > 0) return;
+      } catch (error) {
+        this.log.debug(`plugin list failed: ${toErrorInfo(error, this.secrets).code}`);
+        return;
+      }
+      if (epoch !== this.catalogEpoch || this.disposed || epoch === this.pluginsWaitSpent) return;
+      if (Date.now() >= deadline) {
+        this.pluginsWaitSpent = epoch;
+        this.log.warn('opencode lists no plugins yet: reading the catalog anyway');
+        return;
+      }
+      if (!waiting) this.log.info('waiting for opencode to load its plugins');
+      waiting = true;
+      await new Promise((resolve) => setTimeout(resolve, PLUGINS_WAIT_DELAY_MS));
+    }
+  }
+
+  /**
+   * One catalog load for the server of `epoch`; see {@link loadCatalog}. Never throws.
+   *
+   * It reads only after {@link waitForPlugins}: an incomplete catalog would announce that the
+   * configured model is not offered, and refuse a prompt that names it. The catalog already held
+   * stays meanwhile, and a stop, another server or a dispose ends the load with nothing published.
+   */
   private async readCatalog(epoch: number): Promise<void> {
     const client = this.client;
     if (client === undefined) return;
@@ -3798,6 +3850,8 @@ export class ChatController {
     try {
       // Issue #33: the command list has its own catch, so a failing `command.list` never takes
       // the models and agents down with it.
+      await this.waitForPlugins(client, epoch);
+      if (epoch !== this.catalogEpoch || this.disposed) return;
       const [models, providers, agents, fallback, commands] = await Promise.all([
         client.model.list(),
         client.provider.list(),
@@ -6072,7 +6126,7 @@ export class ChatController {
    * goes to the server as that `data:` URL without a `mention`, and is forgotten once `prompt
    * accepted` is logged (not after a failure: the chip comes back and can be sent again, unless
    * the image was evicted during the await, or its chip was removed, which
-   * already made the webview send `attachments.forget`). VERIFIED by the chatController unit test
+   * already made the webview send `attachments.forget`). Protected by the unit test
    * "keeps a pasted image in memory and sends it as a data URL without a mention" and the
    * integration case "accepts a pasted PNG, refuses a lying type and an invented image uri"
    * (fake server). UNVERIFIED against a real opencode: the `real-opencode` suite sends no prompt. A
@@ -6090,11 +6144,11 @@ export class ChatController {
    * ({@link withoutDefaultVariant}). Then the choice is applied: a NEW session is created with it
    * (`session.create({ agent, model })`), an existing one is switched by {@link applySelection}; a
    * failure there answers the error and sends NO prompt (a prompt sent to a session on a bad
-   * model would be redelivered later, VERIFIED in the planner spike). After the prompt is
+   * model would be redelivered later). After the prompt is
    * accepted the model becomes the last one used (`preferences.setLastModel`; a failure is a
    * `warn` line, the send stands) and the catalog is published again so a new session proposes
    * it. The model's own variant, if any, is kept, and the `model selected` log lines end in
-   * ` (variant <id>)` when there is one. VERIFIED by unit tests with a fake client.
+   * ` (variant <id>)` when there is one.
    *
    * Issue #33: a message with `command` runs a slash command. The catalog is needed for it too, and
    * a name it does not list answers `CommandUnavailable` ("The command /<name> is not available on
@@ -6116,25 +6170,17 @@ export class ChatController {
    * starts the server through {@link startOnPrompt} and waits for `connected`; if that fails the
    * answer is `ServerUnavailable` as before. The session is the one captured BEFORE the wait, so a
    * pane that showed none gets a new session even though the first server gives it the remembered
-   * one. VERIFIED by the unit test "starts the server once for the prompt and sends it after
-   * connecting, in a new session" (fake manager) and by `test:visual` step 32 (Windows 11, VS Code
-   * 1.144.0, 31/10/2026): "ok   N4 the prompt sent from not-started was delivered and answered (2
-   * blocks)". Not observed: a pane with a remembered session in a real window (P3).
+   * one. Protected by the unit test "starts the server once for the prompt and sends it after
+   * connecting, in a new session". UNVERIFIED: a pane with a remembered session in a real window (P3).
    *
-   * VERIFIED
-   * against a real opencode 2.0.32 on Windows 11 (22/10/2026), on the final tree: the opt-in
-   * `real-opencode` case "applies a chosen reasoning variant before the prompt" logged
-   * `model selected opencode/glm-5.3-flash-free … (variant low)` at 09:50:12.869, `prompt
-   * accepted` at 09:50:12.874 and `turn finished: succeeded` at 09:50:28.212 (the extension's
-   * own OpenCode.log); `test:visual` step 14 repeated it with the real UI at 09:56:55.960 /
-   * 09:56:55.989 / 09:56:58.038 (same log lines, same OS and versions). NOT observed: the host
-   * refusing an unlisted variant against a real server, macOS and Linux (UNVERIFIED).
+   * A NEW session waits for the catalog even when the message names nothing: the webview sends no
+   * model while it has no catalog, so the host applies `preferredModel` itself. If the catalog cannot
+   * be read, such a prompt goes on with the server's default instead of being refused.
    *
    * E3-work-mode: a session this prompt CREATES inherits the work mode the pane chose before it
-   * existed (its draft), and logs `work mode <mode> for <sid>`. VERIFIED by
+   * existed (its draft), and logs `work mode <mode> for <sid>`. Protected by
    * `chatController.workMode.test.ts` "gives the mode chosen before the first prompt to the session
-   * that prompt creates" and by the integration case "answers permissions by itself in Auto work
-   * mode, with no card, badge or notification" (fake server, Windows 11, 07/11/2026).
+   * that prompt creates".
    */
   private async sendPrompt(
     pane: ChatPane,
@@ -6176,11 +6222,18 @@ export class ChatController {
     }
     try {
       const { agent, command } = message;
-      const model = message.model === undefined ? undefined : withoutDefaultVariant(message.model);
+      let model = message.model === undefined ? undefined : withoutDefaultVariant(message.model);
+      const chosen = model !== undefined || agent !== undefined || command !== undefined;
       let catalog: Catalog | undefined;
-      if (model !== undefined || agent !== undefined || command !== undefined) {
+      // A new session waits for the catalog too: a webview without one sends no model, and the
+      // session would start with the server's model instead of the one the user prefers. The agent
+      // needs no such help: without one the server takes its default, the one the webview proposes.
+      if (chosen || requestedSession === undefined) {
         catalog = await this.ensureCatalog();
         if (client !== this.client) return this.result(pane, requestId, unavailable());
+      }
+      if (requestedSession === undefined) model ??= catalog?.preferredModel;
+      if (chosen) {
         if (catalog === undefined) {
           return this.result(
             pane,

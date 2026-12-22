@@ -58,6 +58,8 @@ import type {
   PermissionSavedInfo,
   PermissionSavedListInput,
   PermissionSavedRemoveInput,
+  PluginListInput,
+  PluginListOutput,
   ProviderListInput,
   ProviderListOutput,
   SessionActive,
@@ -273,6 +275,12 @@ export interface ChatApi {
     };
   };
   message: { list(input: MessageListInput): Promise<SessionMessagesResponse> };
+  /**
+   * `GET /api/plugin`: the plugins of the location, built-in ones included. It is empty until
+   * opencode finishes loading them, which is the only use the controller gives it
+   * (`waitForPlugins`).
+   */
+  plugin: { list(input?: PluginListInput): Promise<PluginListOutput> };
   /**
    * Catalog reads (issues #23/#24). All three answers are `{ location, data }` and the client does
    * NOT unwrap them (like `form.list`); in particular `model.default()` is `{ data: ModelInfo | null }`,

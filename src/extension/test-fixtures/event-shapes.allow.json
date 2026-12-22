@@ -26,6 +26,17 @@
     "reason": "the host ignores it (0 uses of `session.step.streamed`; the translator default branch drops it)"
   },
   {
+    "event": "session.step.first-token",
+    "kind": "event-only-real",
+    "reason": "the host ignores it (0 uses of `first-token` in src/extension and webview-ui/src outside this list; the translator default branch drops it); new after opencode 2.2.7"
+  },
+  {
+    "event": "server.connected",
+    "path": "data.stream",
+    "kind": "path-only-real",
+    "reason": "id of the subscription, which the host ignores (0 uses of `data.stream` in src/extension and webview-ui/src); new after opencode 2.2.7"
+  },
+  {
     "event": "session.reasoning.started",
     "path": "data.native.*",
     "kind": "path-only-real",

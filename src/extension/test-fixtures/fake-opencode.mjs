@@ -67,7 +67,7 @@
 // `edit` and resource `src/sample.ts`: E3-work-mode, a request Auto answers by itself) and WAITS; ASK_QUESTION
 // does the same with a `form.created` (`metadata.kind: "question"`, fields q0 string with options
 // and custom, q1 multiselect). `POST /api/session/:sid/permission/:rid/reply` (204, then
-// `permission.replied`; `reject` rejects every pending request of the session; an unknown id is
+// `permission.replied`; `reject` rejects the pending requests of the same message; an unknown id is
 // 404 `PermissionNotFoundError`), `POST .../form/:fid/reply` (204 + `form.replied`; an empty `q0`
 // is 400 `FormInvalidAnswerError`; a second reply is 409 `FormAlreadySettledError`) and
 // `DELETE .../form/:fid?message=` (204 + `form.cancelled`) let the turn go on. The lists
@@ -254,7 +254,7 @@ import nodePath from 'node:path';
 
 const args = process.argv.slice(2);
 // Default = the pinned opencode version (`PINNED_OPENCODE_VERSION`); `fakeServer.test.ts` expects it.
-const version = process.env.FAKE_OPENCODE_VERSION ?? '2.2.7';
+const version = process.env.FAKE_OPENCODE_VERSION ?? '2.6.7';
 const modes = (process.env.FAKE_OPENCODE_MODE ?? 'ok').split(',').map((m) => m.trim());
 const has = (mode) => modes.includes(mode);
 
@@ -1096,7 +1096,7 @@ function subagentTool(a) {
         sessionID: childID,
         projectID: 'prj_fake',
         slug: childID,
-        version: '2.2.7',
+        version: '2.6.7',
         location: parent.location,
         title: input.description,
         parentID: a.sessionID,
@@ -1201,7 +1201,7 @@ function crewTurn(a, onSettled) {
         sessionID: childID,
         projectID: 'prj_fake',
         slug: childID,
-        version: '2.2.7',
+        version: '2.6.7',
         location: parent.location,
         title: input.description,
         parentID: a.sessionID,
@@ -1746,7 +1746,7 @@ function playTurn(sessionID, inboxID, text, files = [], alreadyEnqueued = false)
         sessionID: id,
         projectID: 'prj_fake',
         slug: id,
-        version: '2.2.7',
+        version: '2.6.7',
         location,
         title,
       });
@@ -1984,16 +1984,32 @@ function playTurn(sessionID, inboxID, text, files = [], alreadyEnqueued = false)
 }
 
 /**
- * Removes every pending request of a session; with `announce` each one is also published as
- * `permission.replied` (a `reject` does that for the whole session, like `permission.ts`).
+ * What a `reject` does to the rest of its batch: every other pending permission of the same session
+ * AND message is removed and published as `permission.replied`, like `reply` in
+ * `core/src/permission.ts` of the v2.6.7 tag (read; until 2.3.1 it was the whole session). Forms are
+ * left alone, as there.
  */
-function dropRequests(sessionID, announce) {
+function rejectBatch(rejected) {
   for (const [id, request] of pendingPermissions) {
-    if (request.sessionID !== sessionID) continue;
+    if (request.sessionID !== rejected.sessionID) continue;
+    if (request.source?.messageID !== rejected.source?.messageID) continue;
     pendingPermissions.delete(id);
-    if (announce) {
-      broadcast('permission.replied', { sessionID, requestID: id, reply: 'reject' });
-    }
+    broadcast('permission.replied', {
+      sessionID: request.sessionID,
+      requestID: id,
+      reply: 'reject',
+    });
+  }
+}
+
+/**
+ * Removes every pending permission and form of a session WITHOUT publishing anything, which is what
+ * an interrupt does. For a deleted session the fake departs from the real server: 2.6.7 publishes
+ * `permission.replied` and cancels the forms when it sees its own `session.deleted` (read in the tag).
+ */
+function dropRequests(sessionID) {
+  for (const [id, request] of pendingPermissions) {
+    if (request.sessionID === sessionID) pendingPermissions.delete(id);
   }
   for (const [id, form] of pendingForms) {
     if (form.sessionID === sessionID) pendingForms.delete(id);
@@ -2102,7 +2118,7 @@ function interrupt(sessionID) {
   turnTimers.delete(sessionID);
   gates.delete(sessionID);
   // A pending request dies with the turn, and NO `permission.replied` is published for it.
-  dropRequests(sessionID, false);
+  dropRequests(sessionID);
   // A step in flight fails with `aborted` / "Step interrupted" before the execution is interrupted,
   // as the real server does (recorded by the opencode-api skill, section 7, from a real spike of
   // 20/10/2026; not re-checked here). The assistant message that reaches the history holds no
@@ -2184,7 +2200,7 @@ function removeSession(sessionID) {
   for (const child of [...sessions.values()].filter((row) => row.parentID === sessionID)) {
     removeSession(child.id);
   }
-  dropRequests(sessionID, false);
+  dropRequests(sessionID);
   inboxes.delete(sessionID);
   instructionEntries.delete(sessionID);
   sessions.delete(sessionID);
@@ -2718,7 +2734,7 @@ function handleAnswer(request, response, [, rawSession, kind, rawId, verb]) {
       pendingPermissions.delete(id);
       noContent(response);
       broadcast('permission.replied', { sessionID, requestID: id, reply: body.decision });
-      if (body.decision === 'reject') dropRequests(sessionID, true);
+      if (body.decision === 'reject') rejectBatch(pending);
       resume(
         body.decision === 'reject'
           ? { outcome: 'denied', message: body.message }
@@ -3408,7 +3424,7 @@ function handleChat(request, response) {
         sessionID: id,
         projectID: 'prj_fake',
         slug: id,
-        version: '2.2.7',
+        version: '2.6.7',
         location: info.location,
         ...(info.title === undefined ? {} : { title: info.title }),
         ...(info.parentID === undefined ? {} : { parentID: info.parentID }),
@@ -3425,6 +3441,17 @@ function handleChat(request, response) {
   const location = {
     directory: decodeURIComponent(String(request.headers['x-opencode-directory'] ?? '')),
   };
+  // SYNTHETIC: one plugin is enough, the host only looks at whether the list is empty.
+  if (method === 'GET' && path === '/api/plugin') {
+    const plugin = {
+      id: 'fake',
+      source: { type: 'builtin' },
+      features: {},
+      state: { status: 'active' },
+    };
+    json(response, 200, { location, data: [plugin] });
+    return true;
+  }
   if (method === 'GET' && path === '/api/model') {
     json(response, 200, { location, data: CATALOG_MODELS });
     return true;

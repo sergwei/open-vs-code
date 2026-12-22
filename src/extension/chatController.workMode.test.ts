@@ -107,6 +107,7 @@ function setup(plan: ReplyPlan = ['ok']) {
       list: () => Promise.resolve({ location: LOCATION, data: [] }),
       default: () => Promise.resolve({ location: LOCATION, data: null }),
     },
+    plugin: { list: () => Promise.resolve({ location: LOCATION, data: [{ id: 'fake' }] }) },
     provider: { list: () => Promise.resolve({ location: LOCATION, data: [] }) },
     agent: { list: () => Promise.resolve({ location: LOCATION, data: [] }) },
     form: { list: () => Promise.resolve({ location: LOCATION, data: [] }) },
